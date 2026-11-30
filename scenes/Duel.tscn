@@ -1,0 +1,54 @@
+[gd_scene load_steps=5 format=3 uid="uid://cduelscene0001"]
+
+[ext_resource type="Theme" uid="uid://bonspx7stmdwy" path="res://assets/themes/default/new_theme.tres" id="1_theme"]
+[ext_resource type="PackedScene" uid="uid://dr878524qxx1e" path="res://scenes/reusable_components/card_preview.tscn" id="2_preview"]
+[ext_resource type="Script" path="res://gdscripts/custom_split_container.gd" id="3_splitter"]
+[ext_resource type="Script" path="res://gdscripts/duel/duel_scene.gd" id="4_script"]
+
+[node name="Duel" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("1_theme")
+script = ExtResource("4_script")
+
+[node name="Splitter" type="Container" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("3_splitter")
+
+[node name="CardPreview" parent="Splitter" instance=ExtResource("2_preview")]
+self_modulate = Color(1, 1, 1, 0)
+custom_minimum_size = Vector2(240, 0)
+layout_mode = 2
+size_flags_stretch_ratio = 1.0
+
+[node name="ViewportPane" type="Control" parent="Splitter"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+size_flags_stretch_ratio = 3.0
+
+[node name="ViewportContainer" type="SubViewportContainer" parent="Splitter/ViewportPane"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+stretch = true
+
+[node name="DuelViewport" type="SubViewport" parent="Splitter/ViewportPane/ViewportContainer"]
+own_world_3d = true
+size = Vector2i(1152, 648)
+handle_input_locally = true
+physics_object_picking = true
+audio_listener_enable_2d = true
+audio_listener_enable_3d = true
