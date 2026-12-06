@@ -13,19 +13,19 @@ set -e
 cd "$(dirname "$0")"
 
 if [ ! -f ocgcore/lib/libocgcore.a ]; then
-	./build-ocgcore.sh
+        ./build-ocgcore.sh
 fi
 
 echo "== cargo build (release) =="
 cd gd_ocg
 cargo build --release
 
-echo "== installing into bin/ =="
-mkdir -p ../bin
+echo "== installing into ../../bin/ (project root bin/) =="
+mkdir -p ../../bin
 case "$(uname -s)" in
-	Linux)  cp target/release/libgd_ocg.so ../bin/libgd_ocg.so ;;
-	Darwin) cp target/release/libgd_ocg.dylib ../bin/libgd_ocg.dylib ;;
-	MINGW*|MSYS*) cp target/release/gd_ocg.dll ../bin/gd_ocg.dll ;;
-	*) echo "Unknown platform - copy target/release/*gd_ocg* into ../bin/ manually"; exit 1 ;;
+        Linux)  cp target/release/libgd_ocg.so ../../bin/libgd_ocg.so ;;
+        Darwin) cp target/release/libgd_ocg.dylib ../../bin/libgd_ocg.dylib ;;
+        MINGW*|MSYS*) cp target/release/gd_ocg.dll ../../bin/gd_ocg.dll ;;
+        *) echo "Unknown platform - copy target/release/*gd_ocg* into ../../bin/ manually"; exit 1 ;;
 esac
 echo "OK - restart the Godot editor and the OcgDuel class is available."

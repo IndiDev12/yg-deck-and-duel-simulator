@@ -53,8 +53,8 @@ func _process(_delta: float) -> void:
                                 var pend: Dictionary = scene.driver.get_pending_prompt()
                                 if not pend.is_empty() \
                                                 and int(pend.get("id", -1)) != C.MSG_SELECT_IDLECMD:
-                                        if scene.response_popup.is_open():
-                                                for b in scene.response_popup.find_children("*", "Button", true, false):
+                                        if scene.popup.is_open():
+                                                for b in scene.popup.find_children("*", "Button", true, false):
                                                         if (b as Button).text == "Pass":
                                                                 (b as Button).pressed.emit()
                                         else:
@@ -144,8 +144,26 @@ func _win_click(pos: Vector2) -> void:
 
 
 # ---- part 2: the full reason matrix ----
+# Round 28: the REASON_* constants are the ENGINE's exact bits (1:1 with
+# ocgapi_constants.h) and the matrix now ALSO asserts the raw wire values
+# the ocgcore actually sends for the classic composites (a wrong table
+# decoded "banish by effect" as "Lost in battle" and "used-up spell/trap"
+# as "Used as Ritual Material" - the exact owner report).
 func _reason_matrix() -> void:
         _eq("reason 0", C.reason_text(0), "Sent")
+        # engine composites (raw wire bits from operations.cpp):
+        _eq("engine 0x21 = destroy by battle", C.reason_text(0x21), "Destroyed by battle")
+        _eq("engine 0x41 = destroy by effect", C.reason_text(0x41), "Destroyed by an effect")
+        _eq("engine 0x40 = banish / send by effect", C.reason_text(0x40), "Sent by an effect")
+        _eq("engine 0x400 = used-up spell/trap", C.reason_text(0x400), "Sent after it resolved")
+        _eq("engine 0x4400 = hand limit", C.reason_text(0x4400), "Discarded (hand limit)")
+        _eq("engine 0x4500 = hand limit (+adjust)", C.reason_text(0x4500), "Discarded (hand limit)")
+        _eq("engine 0x2|0x10|0x8 = tribute summon", C.reason_text(0x2 | 0x10 | 0x8), "Tributed for a Summon")
+        _eq("engine 0x2|0x100000|0x8 = ritual release", C.reason_text(0x2 | 0x100000 | 0x8),
+                        "Used as Ritual Material")
+        _eq("engine 0x40000|0x8|0x2 = fusion material", C.reason_text(0x40000 | 0x8 | 0x2),
+                        "Used as Fusion Material")
+        # symbolic compositions (same bits via the constants):
         _eq("hand limit (RULE|DISCARD)", C.reason_text(C.REASON_RULE | C.REASON_DISCARD),
                         "Discarded (hand limit)")
         _eq("discard cost", C.reason_text(C.REASON_DISCARD | C.REASON_COST),
@@ -168,7 +186,7 @@ func _reason_matrix() -> void:
                         "Tributed as a cost")
         _eq("tribute by effect", C.reason_text(C.REASON_RELEASE | C.REASON_EFFECT),
                         "Tributed by an effect")
-        _eq("tribute plain", C.reason_text(C.REASON_RELEASE), "Tributed")
+        _eq("release plain", C.reason_text(C.REASON_RELEASE), "Tributed")
         _eq("fusion material", C.reason_text(C.REASON_FUSION | C.REASON_MATERIAL
                         | C.REASON_SUMMON), "Used as Fusion Material")
         _eq("synchro material", C.reason_text(C.REASON_SYNCHRO | C.REASON_MATERIAL),
@@ -186,11 +204,20 @@ func _reason_matrix() -> void:
         _eq("returned", C.reason_text(C.REASON_RETURN), "Returned")
         _eq("replaced", C.reason_text(C.REASON_REPLACED), "Replaced")
         _eq("redirected", C.reason_text(C.REASON_REDIRECT), "Redirected")
-        _eq("control", C.reason_text(C.REASON_CONTROL), "Control changed")
-        _eq("damage", C.reason_text(C.REASON_DAMAGE), "Sent (damage)")
         _eq("cost generic", C.reason_text(C.REASON_COST), "Sent as a cost")
-        _eq("rule generic", C.reason_text(C.REASON_RULE), "Sent by the game rules")
+        _eq("rule generic", C.reason_text(C.REASON_RULE), "Sent after it resolved")
         _eq("effect generic", C.reason_text(C.REASON_EFFECT), "Sent by an effect")
+        # full text with a cause card
+        _eq("full battle cause", C.reason_text_full(C.REASON_DESTROY | C.REASON_BATTLE,
+                        "Blue-Eyes"), "Destroyed by battle against Blue-Eyes")
+        _eq("full effect cause", C.reason_text_full(C.REASON_DESTROY | C.REASON_EFFECT,
+                        "Raigeki"), "Destroyed by an effect - Raigeki")
+        _eq("full ritual cause", C.reason_text_full(C.REASON_RITUAL | C.REASON_MATERIAL
+                        | C.REASON_RELEASE, "Black Luster Soldier"),
+                        "Used as Ritual Material for Black Luster Soldier")
+        _eq("full tribute cause", C.reason_text_full(C.REASON_RELEASE | C.REASON_SUMMON
+                        | C.REASON_MATERIAL, "Caius"), "Tributed for the Summon of Caius")
+        _eq("full used-up spell", C.reason_text_full(C.REASON_RULE, ""), "Sent after it resolved")
 
 func _eq(what: String, got, want) -> void:
         checks += 1

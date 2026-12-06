@@ -254,6 +254,165 @@ rust-extension/_.md). The card DB is fed from the merged cdb cache
 cdb level packing is split in Rust (level/lscale/rscale) exactly like
 the preview does; link markers come from the def column for TYPE_LINK.
 
+SCRIPTLIB PRELOAD (the S17.1 rules, hard-won): every script ROOT's
+non-card `.lua` files preload into each new duel in ROOT order
+(`res://script` first, then the user's pack), `constant.lua` +
+`utility.lua` FIRST within each root, then the rest alphabetically.
+Dedupe is per (root, file) - NOT per file name: name-dedupe let the
+bundled subset SHADOW the pack's `constant.lua`/`utility.lua`, and
+every pack script then half-crashed at load (`Cost`, `aux.
+FunctionWithNamedArgs`, `EFFECT_FLAG_CANNOT_NEGATE` nil) leaving cards
+with partially registered effects. `utility.lua` defines the `GetID`
+global every card script calls on its FIRST line, so the preload must
+happen inside OCG_CreateDuel - `OcgDuel.set_script_roots` re-preloads
+the scriptlib whenever roots arrive on an already-created duel, making
+the caller-side order irrelevant (the puzzle path fed roots after
+recreate and every card played without its effects). `OCG_LoadScript`
+loads buffers into the duel's lua state via the guarded shim; card
+scripts `c*.lua` load ON DEMAND through the scriptReader callback
+(root folder first, then one-level sub-folders - EDOPro pack layout).
+
+## S21. Duel debug system (round 26)
+The duel carries a `DuelDebugRecorder` (DuelDriver.debug) that records
+EVERY parsed engine event (compact summary + the interesting fields),
+every select prompt, every response (byte count + leading hex), every
+core log line, and the live turn/phase context into a bounded ring
+buffer (8000 entries). After EVERY message batch it VERIFIES the
+client mirror against the engine's own zone queries (QUERY_CODE lists
+for deck/hand/grave/banished/extra/mzone/szone of both players;
+mirror slots holding code 0 = "unknown by design", the tag-partner
+deck placeholders, never mismatch) and records any desync with both
+code lists - the exact detector for "cards or effects switched
+between the players". The debug CONSOLE (duel_debug_panel.gd, F12 or
+the top-right Debug button) shows the buffer live (colored by kind,
+filter buttons all/desync/log/prompt/response/event, stats header);
+"Save log" dumps the session to `user://debug/duel_debug_<stamp>.
+jsonl` (one JSON object per line, meta line with config + stats), and
+a duel that ends with core errors / desyncs / retry loops AUTO-dumps
+its log so the reproduction case lands on disk by itself.
+
+## S22. Cause tracking on pile moves (round 26)
+Every card that lands in the grave / banished pile carries a cause:
+`move_reason` (the MSG_MOVE reason bitmask, always) plus `cause_code`
+(the card whose action sent it) resolved by DuelState from the ORDERED
+event stream: battle destroys name the current battle's attacker
+(MSG_BATTLE), effect moves name the live chain's triggering card
+(MSG_CHAINING), and tribute / material moves WAIT for the summon that
+consumes them (MSG_MOVE arrives before MSG_SUMMONING / MSG_SPSUMMONING
+- the cause is backfilled when that event lands). Rule-driven moves
+(hand limit) carry no cause card. The texts come from
+DuelConstants.reason_text_full ("Destroyed by battle - Blue-Eyes
+White Dragon", "Tributed for the Summon of ...", ...), the reason
+ICON from reason_icon_path (battle_destroyed / destroyed / tribute /
+fusion / synchro / xyz / ritual / link / hand / sended icons). The
+pile viewer overlays each grave / banished entry's thumbnail with the
+CAUSE: the cause card's smaller thumbnail + the reason icon on a dim
+backdrop at the bottom of the art; the status line's pile
+announcements use the same full text.
+
+## S23. Set cards render face-down to EVERYONE - the owner peeks via preview (round 27 revision)
+
+A set card on the field renders its COVER up for BOTH sides - the
+owner's sets too (owner request, round 27: "it should be face-down set
+if these are but can see their preview when hover or focus on them").
+The owner still KNOWS the card: hovering OR keyboard-focusing it opens
+the card preview (the preview_ok gate is `card.con == perspective` for
+field cards - NOT the rendered face), and the action panel still opens
+on click. `_face_visible` for MZONE/SZONE is exactly the card's own
+POS_FACEUP bit. The lazy 3D art loader no longer prefetches own set
+cards (nothing renders their art in 3D; the preview panel reads the
+card database instead). Reverts round 26's art-up-for-owner rendering.
+
+## S24. Card string tables / system strings decode prompt texts (round 27)
+
+The engine's u64 effect-description numbers decode into human text
+with the EDOPro client's exact formula: `code = desc >> 20`,
+`stringid = desc & 0xfffff`; code 0 = a SYSTEM string, otherwise the
+str{stringid+1} column of that card's `texts` row. The system strings
+come from the classic `strings.conf` format (`!system <index> <text>`)
+bundled at `res://strings.conf` (user://strings.conf overrides) and
+loaded by CardDatabase (`get_sys_string`, `get_card_string`,
+`decode_description`). Consumers:
+- MSG_SELECT_OPTION buttons show each option's decoded text (the card
+  name is substituted into [%ls] placeholders),
+- MSG_SELECT_YESNO / MSG_SELECT_EFFECTYN show the decoded question
+  (falling back to "Use the effect of <card>?"),
+- HINT_SELECTMSG (MSG_HINT type 3) texts become the header of the
+  select that follows ("Select cards to destroy" ...), HINT_MESSAGE
+  (type 2) texts reach the status line.
+The new cdb set (ProjectIgnis/BabelCDB distribution, all its files in
+res://cdb/) carries the current str tables + every current card
+(25k+ rows across cards.cdb + prerelease/unofficial/skill files), so
+newest-set decks resolve identities and option texts.
+
+## S25. The whole card database feeds EVERY deck (round 27)
+
+The engine's card database feed covers EVERY deck the duel will load:
+the primary deck, the SELF mode opponent's second deck and the TAG
+partner deck (parsed once in setup, `_feed_card_database` takes the
+array). A deck missing from the feed left every card at type 0 -
+monsters rendered/played as spell cards, extra-deck cards got
+redirected into the main deck by the engine, effects dead ("player B
+cards have broken identities"). Cards unknown to the loaded cdb are
+reported once on the status line + the debug recorder (they still feed
+type 0 - the warning names the codes and the fix: drop a newer
+cards.cdb into user://cdb).
+
+## S26. Deck feed/mirror follows the engine's add_card redirects (round 27)
+
+The client feeds and mirrors the deck lists through the ENGINE's own
+redirect rules (field.cpp add_card): an extra-deck monster
+(fusion/synchro/xyz/link; fusion spells included) lands in the EXTRA
+pile whichever ydk section lists it, everything else listed in the
+`#extra` section lands in the MAIN deck. The resolver
+(`_engine_lists_in_extra`) reads the cdb type bits; the feed and the
+client mirror use the SAME resolved lists, so the R17 mirror
+verification stays zero-desync even for decks with misplaced cards.
+Tag partners are fed but stay placeholder in the mirror until
+MSG_TAG_SWAP (S20).
+
+## S27. THE reusable duel popup (round 44)
+
+ONE control node - `scenes/reusable_components/DuelPopup.tscn` +
+`gdscripts/duel/duel_popup.gd` (class_name DuelPopup) - owns the
+canonical popup chrome for EVERY engine prompt UI. It REPLACED the old
+duel_prompt_panel.gd (the top question bar) + duel_response_popup.gd
+(the centered response popup); the duel scene instantiates exactly ONE
+popup, so no popup can ever stack behind another.
+
+- MODES (one per engine message family): TEXT / YESNO (SELECT_YESNO +
+  EFFECTYN) / OPTION (SELECT_OPTION + the POSITION prompt's thumbnail
+  buttons) / PICK_STATUS (board-only picks + SELECT_PLACE / DISFIELD)
+  / SELECT (SELECT_CARD / TRIBUTE / SUM thumbnail strip) / CHAINS
+  (SELECT_CHAIN vertical effect list) / ACTIVATE (the pile activation
+  single-pick) / UNSELECT (SELECT_UNSELECT_CARD). Question modes sit
+  TOP-CENTER under the status line and are click-through; card-list
+  modes sit near their board anchor (never over the acting hand band)
+  or centered.
+- THUMBNAILS always use CardThumbnailLoader.get_texture_small_blocking
+  - the art (or the themed COVER when the file is missing / fails to
+  decode) is on the entry BEFORE the popup opens. No late-arrival
+  swapping, no missing thumbnails.
+- The TITLE CHIP: `set_title_art()` / the open_* `title_art` params
+  plant the ACTING card's small thumbnail beside the title (the duel
+  scene tracks `_action_card_code` from the action-box picks and the
+  engine's SUMMONING / SET / CHAINING events) so a "selection card /
+  zone to ..." prompt never loses the card being acted on.
+- COLLAPSE: `allow_collapse` (the switch) + the slim bar (short title
+  + expand) parked at the view center; the EXPAND branch restores
+  EVERY sub-panel (content, note, footer, pass) - the round-43 bug
+  left the thumbnails + confirm hidden after uncollapsing.
+- The content area holds EXACTLY ONE container at a time (the scroll
+  with the strip / list, or the buttons row); the inactive container
+  is DETACHED, and every show clears ALL content (the round-44 "stuck
+  thumbnail" leak lived in the old prompt bar's never-freed art rows).
+- Signals: the question family (option_picked / yes_no_picked /
+  cancel_pressed / confirm_pressed / made_choice) + the card-list
+  family (card_inspected / selection_toggled / selection_confirmed /
+  selection_cancel_requested / activation_confirmed /
+  unselect_entry_picked / unselect_finished) - the duel scene wires
+  them exactly like the two retired components did.
+
 ## S18. Duel message wire format
 OcgDuel.get_message() buffers are a sequence of `[u32 size][u8 id]
 [payload...]` LITTLE-ENDIAN packets (NOT the classic back-to-back
@@ -277,12 +436,25 @@ i32 -1 = cancel), unselect_card `[i32 1][i32 index]` per round,
 zones per pick `(owner_con u8, loc u8, seq u8)` triples (bit layout
 of the place flag: bits 0-6 own mzone, 8-15 own szone, 16-31
 opponent's), counters u16 per card, announce race u64 / others i32.
-The core emits NO MSG_START/UPDATE_DATA/UPDATE_CARD - the client
-mirrors the board from the event stream and queries (QUERY_BASIC/
-QUERY_FULL flag sets, tuple format `u16 size + u32 flag + payload`
-ending at QUERY_END; QUERY_IS_PUBLIC is ALWAYS written regardless
-of flags). Extra monster zones: physical left = P0's mzone seq 5 =
-P1's seq 6 (is_location_useable conflicts 0-seq-5 with 1-seq-6), so
+HARD FACTS (round 29, from the core's playerop.cpp): (a) SELECT_CHAIN
+REJECTS -1 while `forced` (`if(!forced && returns == -1) return TRUE`
+then `< 0` -> MSG_RETRY - a Pass on a forced prompt retry-loops;
+the chain popup hides Pass while forced); (b) SELECT_CARD lists
+ALWAYS carry the REAL card code (the core reveals face-down deck /
+extra cards it lists - popup thumbnails show their art); (c) the
+k-greater SELECT_SUM response check ignores count bounds (only the
+mx/mn formula); (d) the k-greater OVERLAPPING reject rule: a pick set
+whose min-total minus its smallest contribution still reaches acc is
+REJECTED (overshoot). The core emits NO MSG_START/UPDATE_DATA/
+UPDATE_CARD - the client mirrors the board from the event stream and
+queries (QUERY_BASIC/QUERY_FULL flag sets, tuple format `u16 size +
+u32 flag + payload` ending at QUERY_END; QUERY_IS_PUBLIC is ALWAYS
+written regardless of flags). QUERY_FULL now also carries
+QUERY_STATUS (the live card-state word: STATUS_DISABLED = effects
+negated -> the 3D overlay badges, STATUS_FORBIDDEN = cannot be used)
+and QUERY_BASE_ATTACK/BASE_DEFENSE (the preview's increased-vs-
+replaced split). Extra monster zones: physical left = P0's mzone seq 5
+= P1's seq 6 (is_location_useable conflicts 0-seq-5 with 1-seq-6), so
 the shared row renders ONE clickable tile serving both players'
 mirrored slots and picks resolve to the ASKED player's slot.
 
@@ -314,15 +486,44 @@ reveal overlay (cover flip first - same spirit as rule R7) and the
 VFX/custom registry (scenes/duel/vfx/custom/<event>.tscn overrides).
 HUD: LP plates, turn / phase line, the ALWAYS-VISIBLE phase button
 bar between the fields (DP/SP/M1/BP/M2/EP - BP/M2/EP answer the live
-idle/battle prompt; B/M/E keys), the status line and the prompt bar at
+idle/battle prompt; B/M/E keys; the CURRENT phase pill renders warm
+gold at full alpha - round 29), the status line and the prompt bar at
 the TOP of the view (the bottom belongs to the hand). Card
 interactions: the hover_on-style ACTION PANEL at the card (summon /
 sp summon / activate / set / def-set / attack / view icon buttons -
-only engine-allowed actions), pile context menus (View + Shuffle for
-the own deck in Main Phase, engine command 8) opening the HORIZONTAL
-pile viewer popup (reasons for grave/banished; covers for deck +
-opponent's extra). PRIVACY: hidden cards never preview; only the top
-card of a pile is hoverable/clickable; deck tops never preview.
+only engine-allowed actions), pile context menus (View + "Activate
+(N)" whenever the live idle/battle chain list holds a card in THAT
+pile - round 29) opening the HORIZONTAL pile viewer popup (reasons
+for grave/banished; covers for deck + opponent's extra). PRIVACY:
+hidden cards never preview; only the top card of a pile is
+hoverable/clickable; deck tops never preview.
+ROUND 29 (player agency + live state):
+- SELECT_TRIBUTE / SELECT_SUM present the player-facing glow /
+  thumbnail-popup / pick-bar / Confirm flow (NO auto-answer - the old
+  behavior picked the first monsters left-to-right); SELECT_SUM shows
+  a live sum readout and Confirm is gated by
+  DuelMessages.validate_sum (the core's own SelectSum response math).
+- SELECT_CHAIN popups hide Pass while forced (the core rejects -1 ->
+  MSG_RETRY - S18 fact).
+- Card-state overlays: every 3D card carries a status badge quad
+  (both faces) from QUERY_STATUS (STATUS_DISABLED = red ban circle,
+  STATUS_FORBIDDEN = dark bar; textures from duel_state_badges.gd);
+  response-popup thumbnails badge the same states.
+- Activatable piles: while an idle/battle prompt is live, pile tiles
+  holding a chain card pulse gold; the pile context menu's
+  "Activate (N)" opens the ACTIVATE-PICK popup (single pick +
+  Confirm -> respond_command(5 / 0, chain_index)).
+- Player state popup: the HUD plates are clickable - non-default
+  states + reasons (first turn attack ban, draw count with cause card,
+  summons/attacks this turn, engine PLAYER_HINT restrictions, negated
+  cards by name). DuelState tracks player_hints (PHINT_DESC_ADD /
+  REMOVE), per-turn facts and per-card CHINT hints.
+- LIVE preview: hovering a duel card merges db + live query values -
+  atk/def green/red for temp modifications, dark for replaced values
+  ("?" turning concrete / base set), level/rank/scale green/red by
+  sign, replaced name (alias) dark, replaced race swaps the icon with
+  a dark backdrop, attribute/type changes swap the related badge, and
+  per-card CHINT hint texts append under the description.
 Formats are pre-Pendulum only (rule R15). Videos:
 videos/<passcode>-summon|attack.ogv + user://videos/registry.json,
 click-skippable, non-blocking. Keyboard: Tab/arrows/Enter focus +

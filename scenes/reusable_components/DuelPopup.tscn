@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://gdscripts/duel/duel_popup.gd" id="1_duel_popup"]
+
+[node name="DuelPopup" type="PanelContainer"]
+script = ExtResource("1_duel_popup")

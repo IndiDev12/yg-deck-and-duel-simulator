@@ -6,6 +6,861 @@ it describes.
 
 ## Current state
 
+Round 44 delivered - THE UNIFIED POPUP + HAND-STABILITY round (the
+owner's 3D + UI reports after round 43). Highlights:
+
+1. THE REUSABLE POPUP (duel_popup.gd + DuelPopup.tscn): ONE component
+   with modes per engine message family (TEXT / YESNO / OPTION /
+   PICK_STATUS / SELECT / CHAINS / ACTIVATE / UNSELECT) + a collapse
+   switch + the acting card's title chip. It REPLACED the old
+   duel_prompt_panel.gd + duel_response_popup.gd pair - the scene
+   runs exactly ONE popup instance, so no popup can ever sit behind
+   another. The collapse's EXPAND branch now restores EVERY sub-panel
+   (the old bug: uncollapsing left all thumbnails + the confirm
+   footer hidden forever).
+2. POPUP BUGS: the question-mode art rows are freed per show (the
+   "stuck thumbnail in any popup after / third thumbnail in the
+   position selection" leak lived exactly there); every thumbnail
+   uses the new BLOCKING art fetch (get_texture_small_blocking - the
+   art or the cover is on the entry before the popup opens, "some
+   times card thumbnails ... missing" gone); the ATTACK-TARGET select
+   never opens the popup (the glowing field cards are the pick UI);
+   "selection card / zone to ..." prompts carry the ACTING card's
+   small thumbnail beside the title; the finish / record banner hangs
+   on the duel ROOT (centered over the whole scene, not the 3D view
+   only).
+3. THE 3D HAND: both rows share ONE rotation each (the per-card full
+   billboard FANNED the near row into an arc - "should be stright
+   horizontal"); the row plane stepped 0.30 closer to the field; the
+   bottom-clip pass builds its basis with Basis.looking_at (the old
+   `Basis(euler)` call bound to Godot 4.6's axis-angle overload - the
+   "axis ... must be normalized" error spam + an identity basis) and
+   its drop is BOUNDED so a pane compression keeps the row STABLE
+   relative to the camera ("hand cards going behind cam or going
+   down" gone); view switches re-layout the rows INSTANTLY (no weird
+   cross-flights); paced draw / move flights LAND at the resting row
+   rotation (no end-of-tween snap).
+4. THE DRAW GLITCH: the full-sync paths (_sync_zone / _layout_hands /
+   the per-frame rotation loop) now SKIP cards that are mid-animation -
+   the sync re-tweening killed the deal mid-flight ("card appears in
+   hand then disappear then drawing animation of it" + the rotation
+   blink). Art loads BEFORE the mesh enters the scene (blocking
+   _ensure_face on every paced spawn / move / refresh path).
+5. THE BOARD: every spell/trap-zone card sits VERTICAL (face-up spells
+   INCLUDING the field spell and SET cards too - the old pose turned
+   them like defense monsters); the banished zone is a plain outline
+   FRAME (the negate-texture plate is gone); the phase pills render
+   ~1.5x thicker (the theme strip is 620x135 - world height was
+   0.144); ATK / DEF texts sit a little larger at the zone's LOCAL
+   bottom edge (perspective-aware flip) with the level / rank / link
+   text at the zone's own center; field / pile cards do not LIFT on
+   hover anymore (hand cards keep it); the camera pitch rose to 46
+   degrees (the reference view is ~50-65).
+6. THE ACTION BOX: hover-driven for hand AND field cards (never
+   click-toggled), no card thumbnail, FIXED height (the icon row
+   only).
+7. SELF MODE: the responder view swing moved into _present_prompt
+   (after the timeline drains) and NEVER fires for auto-answered /
+   empty-chain pass windows - the blink is gone.
+
+Round 38 delivered - THE REPLAY + ANIMATION-VIEW + PROJECTED-BADGE
+round (the owner's 18-point list after round 37). Highlights:
+
+1. DRAW CRASH FIX: `duel_view_3d.gd animate_draw` read the LIVE hand
+   with the event's index math while the paced timeline runs BEHIND the
+   state (later events of the same batch already applied), so a draw
+   followed by hand-losing moves read negative indices ("Out of bounds
+   get index '-2'"). All draw paths are bounds-guarded now.
+2. DRAW ORDER (the user's rules): the drawn cards deal from the deck
+   top to the hand's player-relative RIGHT end, staggered; the OLD
+   cards slide LEFT to their new slots IN PARALLEL with the deal (never
+   staggered after it); nothing shuffles but engine events. The far
+   row's slot order is REVERSED (the newest card lands on THAT player's
+   right, not the viewer's).
+3. STRAIGHT HANDS: both rows share ONE rotation (yaw from the row
+   CENTER + a shared pitch) - the current player's hand reads as a
+   flat orthogonal strip (no per-card fan/arc); the opponent's hand
+   stands nearly VERTICAL with the card backs square to the viewer.
+4. TWEEN DIET: the ONLY 3D animations left are draws, card moves, the
+   chain-settle flash and the embedded animation view - the self-mode
+   perspective swing is instant, the active phase pill no longer
+   breathes, the LP bar snaps (the LP line is a DYNAMIC RICH TEXT
+   label under each life bar: value + the last colored change + why).
+5. THE EMBEDDED ANIMATION VIEW (duel_anim_view.gd): a standalone
+   TRANSPARENT SubViewport always centered at HALF the pane size,
+   click-through. SUMMON = a medieval DRAWBRIDGE (the card mesh lies
+   flat at the bottom edge and rotates up around it until face-up);
+   EFFECT ACTIVATION = face-up, no physical movement, a SHOCKWAVE ECHO
+   GLOW (two additive expanding copies of the card texture + a
+   brightness flash). Art is requested BEFORE the animation (cover
+   fallback). The old center reveal overlay is retired from the
+   summon/activate paths.
+6. PROJECTED BADGES: the pile counters AND the zone stat texts ride the
+   view RAY through their zone's projected center every frame (BADGE_DIST
+   2.6 in front of the camera) - each text sits exactly centered over
+   its zone through the projection. The LEVEL/RANK/LINK line sits ABOVE
+   the ATK/DEF line, link monsters show their link rating, the ATK/DEF
+   colors match the card preview UI (non-active positions darker).
+7. REPLAYS (EDOPRO-style): every duel records its exact reconstruction
+   set (the chosen engine SEED + flags + the exact fed deck lists +
+   EVERY raw response through one chokepoint - local answers AND the
+   practice dummy's) and auto-saves it to user://replays at the finish;
+   the Home menu's Replays browser (replay_browser.gd) plays a record
+   back through the duel scene with PAUSE + 1x/2x/4x speed - all
+   animations intact (DuelDriver.setup_replay + replay_step gate the
+   engine's pause points).
+8. CHAIN BADGES: every live chain link shows the chains.png game icon
+   with the link's sequence number rendered inside it, floating over
+   the handler card; the resolving link pops (settle flash); CHAIN_END
+   clears them.
+9. THE HAND ACTION BOX IS HOVER-TOGGLED: top-centered over the hovered
+   hand card, leaves with the hover (grace for moving the pointer into
+   it); field cards keep the click popup. faceup_icon.png LEFT the
+   action box (kept in assets); the flip_summon / face_up_def /
+   def_set dedicated position icons arrived in BOTH themes' game_icons
+   (the user's own textures).
+10. PROMPTS WITH THUMBNAILS: the monster POSITION prompt shows the
+    card itself as thumbnails (face-up attack / face-up defense rotated
+    90 right / set cover); the activate-effect yes/no prompt shows the
+    effect card's art.
+11. RESULT PANEL truly centered (PRESET_CENTER + PRESET_MODE_MINSIZE -
+    the old plain preset left its top-left at the view center).
+12. LAYOUT: the view sits 0.5m lower (CAM_RISE_Y 0.8 -> 0.3 - the
+    "move the 3D scene down 0.5 m"), the phase console nearly ON the
+    mat (0.09 -> 0.04 - the "still slightly floating" report).
+
+Round 37 delivered - THE TAG-FORCE PROJECTION + DUEL-END round (the
+owner's reports after round 36's 3D rework; rounds 33-36 - updater
+freeze fix, history/record UI, finish-state plumbing, the 8-point 3D
+rework, the phase console HBox, hand HBox compression, the
+window/ref-width camera, the missing-engine-binary hotfix - all ship
+before this). Root causes found and fixed:
+
+1. THE DUEL NEVER ENDED ("losing/win or draw by no cards in deck to
+   draw, life point = 0 and by card effect like exodia effect not
+   working"): the engine NEVER returns STATUS_END after a win - its
+   turn loop restarts forever (verified in ygopro-core's processor.cpp:
+   the Turn processor resets `step = restart`, and `field::process()`
+   returns END only when the units list is EMPTY, which after MSG_WIN
+   never happens). Every classic client (ygopro / EDOPro) STOPS THE
+   MOMENT IT RECEIVES MSG_WIN. The old pump only finished on
+   STATUS_END, so the duel kept playing turns after MSG_WIN.
+   DuelDriver.pump now finishes the duel as soon as the state says a
+   winner exists (deck-out, LP 0, effect wins like Exodia, draws) -
+   DuelDriver.gd. WIN_REASONS also had reasons 1 and 2 SWAPPED (the
+   core's Adjust win check writes rea=1 on the LP branch, rea=2 on the
+   overdraw branch) - fixed in DuelConstants.gd.
+2. THE OFF-CENTER ROWS ("hand cards container / cards not perfectly
+   centered ... even when compressing in realtime", "phase buttons
+   not perfectly alignment horizontal center"): HBox3D.relayout laid
+   the row out from -sum_widths/2, which left the row off-center by
+   (n-1)*gap/2 - the 6-pill phase console read 0.375 units RIGHT of
+   the middle monster zone, and the hand row drifted sideways as it
+   compressed. The row now centers on the FULL row width (cards +
+   gaps), so both rows sit exactly on the middle S/T (hand) / middle
+   monster (phase console) zone's horizontal center at EVERY
+   separation - hbox_3d.gd.
+3. THE TAG-FORCE ORTHOGONAL HAND ("better projection and a customized
+   perspective/orthogonal view for hand cards ... like old yugioh tag
+   force games"): hand cards are now PER-CARD billboards (each card
+   rotates to face the camera from its OWN slot - billboard_toward's
+   pitch clamp widened from -1.05 to -1.45 rad, since the risen camera
+   looks down the near hand at ~70 deg); the old shared rotation left
+   the end cards of a wide row foreshortened and the clamped pitch
+   left EVERY card shy of perpendicular. Every hand card now reads as
+   a flat full rectangle from any slot - the old game's 2D-hand look.
+4. HAND STACKING + PICKING: a compressed row STACKS left-to-right
+   (each card sits 6mm closer to the camera than its left neighbor -
+   the depth test draws every card on top of its left neighbor and the
+   pick ray hits the top card first); hand cards carry the FULL-card
+   collider again ("you had to aim at the card's bottom to get it
+   recognized" - the round-34 shrink is gone), the whole visible card
+   reacts to the mouse.
+5. ZONE TEXTS ("level/rank and atk/def field texts are broken
+   rendering, maybe very small, and not billboard"): the level/rank
+   and ATK/DEF labels now render with the EXACT recipe the user likes
+   for the pile counters - BILLBOARD_ENABLED, depth-tested, floated at
+   counter height (0.42) so the zone's card never cuts them, the
+   counter pixel size (0.0022) and outline - duel_view_3d.gd.
+6. LAYOUT POLISH: the hand row sits a little closer to the field
+   (0.35 -> 0.15 past the deck's back edge); the phase console sits ON
+   the strip (0.09) so the pills no longer float above it; the view
+   moved DOWN 0.2m (CAM_RISE_Y 1.0 -> 0.8, still without moving any
+   content).
+
+Round 32 delivered - THE SETCODE-ARCHETYPE + ENGINE-ORDER-TRUTH + UPDATER
+ROUND. The owner's new reports (extra-deck face privacy, the Trade-In
+cost-cause, "script found but not working" 37613663, scriptless
+44694191/30752324/98476659/25224340, the art-passcode 91583378/100459001 +
+66701162/101403022 mismatches, trap monsters in the preview, counter
+badges, zone texts, zone-sized overlays, and the three systems: updater /
+history records / duel finish states) were all root-caused and fixed:
+
+1. THE SETCODE ROOT CAUSE (the biggest one): gd_ocg's parse_setcodes read
+   the cdb setcode as ONE u16 - but the classic cdb packs UP TO FOUR
+   16-bit series into one integer (4194526 = 0x4000DE = Exodia 0xDE +
+   Forbidden One 0x40). Every multi-series value failed the parse and was
+   SILENTLY DROPPED: 707 cards of the main cdb alone lost EVERY archetype
+   in the engine - every IsSetCard check failed and their effects could
+   never activate ("a lot of cards not able to activate effects").
+   parse_setcodes now splits packed values into their four series chunks
+   (lib.rs). VERIFIED END-TO-END: Millennium Ankh (37613663 - the "script
+   found but not working" report) needs 5 SET_FORBIDDEN_ONE cards +
+   Phantom Exodia in the extra; before the fix its idle chain entry never
+   appeared, after it activates, summons The Unstoppable Exodia Incarnate
+   and returns itself to the deck (tests/activation_probe.gd, 7 checks).
+2. TRADE-IN COST CAUSE (the "grave badge blames the wrong card" report):
+   the engine writes MSG_CHAINING in AddChain step 2 and pays the cost in
+   step 6 (processor.cpp ground truth) - the discard MOVE lands AFTER its
+   consumer's chain link, while the chain is LIVE. Round 31 deferred
+   every COST move to the NEXT CHAINING/SUMMONING, so the badge blamed
+   "the first continuous spell activated" or "the monster summoned after"
+   (exactly the owner's Sengenjin/Golem report). _assign_cause now names
+   the LIVE chain's card for cost moves (the deferral stays only for
+   no-chain procedure costs); reason_text_full renders "Discarded as a
+   cost - Trade-In (38120068)". tests/cost_cause_probe.gd reproduces the
+   exact reported duel against the real core (7 checks, raw event order
+   printed).
+3. EXTRA-DECK FACE PRIVACY: the pile viewer's extra-deck gate was
+   local_player-based (always 0) and seeds carried a per-card known_face
+   - A's extra deck showed faces to BOTH sides while B's own extra stayed
+   covered for B. known_face is now ONLY public knowledge (a card that
+   was public before the move); the owner's extra-deck knowledge is the
+   viewer's PERSPECTIVE rule (con == view.perspective) - self-mode view
+   swings show exactly the active side's own extra deck.
+4. SCRIPTLESS / PASSCODE REPORTING (the 44694191-class reports): the
+   current ProjectIgnis master pack HAS c44694191.lua, c30752324.lua,
+   c98476659.lua, c25224340.lua (all register clean through the duel
+   path, zero core errors - activation_probe) - an OLDER pack snapshot
+   ships without them. The scriptless-card message now names the exact
+   looked-up script file, the alias rule (interpreter.cpp register_card
+   loads c<alias>.lua for within-±10 alternate arts), the pre-release/
+   layout, and says "your pack snapshot may predate the card". Unknown
+   deck codes say "usually a PASSCODE mismatch (an art / texture file
+   code or an old passcode instead of the card's cdb passcode)".
+   ThumbnailLoader falls back to the cdb alias's art file when the own
+   code's art is missing (alternate-art covers render).
+5. THE THREE SYSTEMS:
+   - UPDATER (Home menu "Update card data", updater_dialog.gd): EDOPro-
+     style download of ProjectIgnis/CardScripts (~25 MB) and
+     ProjectIgnis/BabelCDB (the cards.cdb set) from GitHub - streams to
+     disk, extracts via ZIPReader into user://script / user://cdb,
+     re-merges the card database in place (CardDatabase.open_database());
+     the next duel picks up the new scripts automatically.
+   - HISTORY RECORD (duel_history.gd): every action / event as one
+     human-readable line, cards named by NAME AND PASSCODE ("Trade-In
+     (38120068)"), moves carry the same cause texts as the grave badges,
+     phases / turns / LP / draws / shuffles / counters all recorded.
+   - DUEL FINISH STATES + the record prompt: the finish banner shows the
+     verdict + the win reason (an effect win NAMES the winning card -
+     state.win_cause_code captured at MSG_WIN) + final LP, then asks
+     EDOPro-style: Save record (rename it; writes
+     user://history/<name>.txt) or Discard. SURRENDER button in the HUD
+     (driver.surrender(): winner = opponent, reason 4).
+6. UI: trap monsters (Silhouhatte Trick class) render their MONSTER side
+   in the preview while standing in a monster zone (level badge + race /
+   attribute icons + ATK/DEF next to the trap type badge - the live dict
+   carries loc/pos now); COUNTER badges in the preview (the dormant
+   CountersPreview template, one badge per counter type, named counters
+   get their texture, counts in _live_values_key so changes re-render,
+   QUERY_COUNTERS joined QUERY_FULL); per-zone texts in the 3D view (the
+   LEVEL / RANK at the zone center - rank dark blue / tuner yellow /
+   regular white - and the ATK / DEF line at the zone bottom - green
+   boosted / red reduced, attack position bright / defense dim); the
+   card-state overlay badge now covers the card's whole ZONE (0.91
+   square) instead of 55% of the card.
+7. New suites all green: activation_probe (7), cost_cause_probe (7),
+   history_finish_check (19 - history lines with names+passcodes, the
+   cause text, save_as, MSG_WIN effect-cause capture, surrender), and
+   the whole prior battery: TestDuel (0 retries), battle_effect (11),
+   pile_cause (13), ritual (8), console_reason (47), format (520),
+   state_mirror, response_popup (41), popup_standalone, self_view (4),
+   DebugPanelCheck.
+
+Round 31 (archived below) delivered the pile-viewer-crash + cause-truth +
+live-dummy round.
+The owner's four reports were root-caused with deep engine probes (the
+new tests/trigger_probe.gd drives the REAL core + pack through the exact
+reported effect classes; the pack itself was verified BYTE-IDENTICAL to
+the current ProjectIgnis/CardScripts master):
+
+1. PILE VIEWER CRASH (player B's extra deck): open_pile called
+   card.get("known_face", 0) on a DuelState.Card OBJECT - Godot's
+   Object.get takes exactly ONE argument, so EVERY pile open errored
+   ("Invalid call to function 'get' in base 'RefCounted (Card)').
+   The flag round 30 intended never existed on the class. Card gained
+   the real `known_face` var (set when a PUBLIC card lands in a cover
+   pile / the owner's own extra deck; SHUFFLE_DECK clears it - the
+   position knowledge dies with the shuffle; seed marks the owner's
+   extra deck) and the viewer reads the property. Self mode now also
+   reveals pile faces (reveal_all).
+2. TRIGGER / ACTIVATION CLASSES VERIFIED ENGINE-TRUE (the "when
+   normal/special summoned", "if this card drawn" and "non-quick"
+   reports): the probe runs each class against the real core - Green
+   Gadget's normal-summon search fires (EFFECTYN -> full chain), the
+   special-summon trigger fires, Shayna 74212164's "when you draw this
+   card" fires in the draw-phase SELECT_CHAIN window. NO binding bug:
+   the ocgapi wire formats were re-audited (loc_info / cmd_ref /
+   repos_ref / idle + battle command lists / EFFECTYN / CHAIN /
+   response encodings all match playerop.cpp + card.cpp + duel.cpp).
+   The broken-looking cases were (a) scriptless cards and (b) the
+   practice dummy declining everything - both fixed below.
+3. SCRIPTLESS CARDS (the "a lot of cards not able to activate"
+   report): Pot of Greed / Upstart Goblin class cards ship NO script
+   in ANY distribution (verified against the ProjectIgnis master
+   clone - the pack here is byte-identical, 23001 card scripts). The
+   engine gives unscripted spells no ACTIVATE effect, so they cannot
+   activate - CORRECT engine behavior; the client's status-line
+   warning now says it truthfully ("the EDOPro script pack ships no
+   script for this card - unscripted card").
+4. LIVE DUMMY (the biggest felt fix): the practice opponent's dummy
+   responder answered every optional-effect prompt NO / PASS - the
+   opponent's on-summon triggers, ignition effects and quick effects
+   NEVER resolved in practice duels (the exact "effects not working"
+   perception). It now follows the core's own DUEL_SIMPLE_AI
+   semantics: SelectEffectYesNo / SelectYesNo answered YES, the first
+   chain entry taken once per turn (forced windows always), reset
+   each NEW_TURN. TestDuel still runs clean with 0 retries.
+5. GRAVE CAUSE TRUTH (the "wrong cause desc" report): the chain-cause
+   context lingered AFTER MSG_CHAIN_END - effect moves belonging to
+   the NEXT activation / idle game got blamed on the previous chain's
+   card; activation COSTS (paid BEFORE the chain link forms) carried
+   no cause at all. The chain context now clears at CHAIN_END, and
+   COST moves defer to their consumer (the next MSG_CHAINING - the
+   activating card - or MSG_SUMMONING), exactly like tributes /
+   materials already did. REASON bits were re-verified as the exact
+   ocgapi_constants.h mirror (already fixed in round 28).
+6. New headless suite: pile_cause_check (12 checks - the B-side extra
+   deck pile opens with ZERO script errors, known_face transitions,
+   and the cause matrix: battle -> attacker, chain effect -> chain
+   trigger, post-chain move -> NO cause, activation cost -> the
+   activated card, tribute -> the summoned monster). Full battery
+   green: TestDuel, battle_effect (11), format (520), state_mirror
+   (37), ritual (8), console_reason (47), popup checks, self_view.
+
+Round 30 (archived below) delivered the script pack bundling +
+subfolder scriptlib preload + multi-round select flow.
+Every point from the owner's report was root-caused against the actual
+C++ core and fixed (root cause first found via the ocgcore/gd_ocg test
+harness: the wrong/missing script pack + false-retry detection + the
+prompt-26 auto-fallback):
+
+1. SCRIPT PACK BUNDLED: the full ProjectIgnis script distribution now
+   SHIPS in `script/` (19k+ card scripts - official/ goat/ pre-errata/
+   pre-release/ rush/ skill/ unofficial/ + the root procedure libraries
+   + COPYING) - cards work out of the box, no user://script drop
+   needed. The engine scans the root AND every immediate subfolder for
+   c*.lua (refresh_script_paths builds the search list).
+2. SUBFOLDER SCRIPTLIB PRELOAD (gd_ocg): preload_scriptlib now also
+   loads every non-card .lua from every subfolder (unofficial/
+   proc_unofficial.lua + rankup_functions.lua were NEVER loaded before
+   - unofficial card scripts died on nil aux functions). Per-(root,
+   file) keyed; root files first (constant.lua + utility.lua in
+   PRELOAD_ORDER), then the rest, then each subfolder alphabetically.
+3. FALSE-RETRY FLAG (the retry-storm root cause): a SELECT whose id
+   matched the previous prompt was flagged "retry" ("invalid choice").
+   The core legitimately re-asks the same id (SELECT_UNSELECT_CARD
+   once per picked card, SELECT_CHAIN per player). A select in the
+   batch is now ALWAYS fresh (retry=false); only an actual MSG_RETRY
+   event marks a rejected answer, and the opponent dummy streak resets
+   on every fresh select. This alone killed the "try again" storms and
+   the auto-fallback escalation stops.
+4. SELECT_UNSELECT_CARD PLAYER FLOW (prompt 26 - ritual tributes /
+   kaiju-style releases): _present_unselect_prompt shows the still-
+   selectable cards glowing on the board + one combined thumbnail list
+   (select cards first, then already-picked); every click answers one
+   round ([1][global index] via DuelMessages.resp_unselect_card), the
+   core re-asks with the card moved to the picked list (click again to
+   take it back out), Finish/Esc answers -1 when finishable/cancelable.
+   The old auto-fallback answered the first card left-to-right and its
+   second round tripped the false-retry flag -> stopped duels. Kept
+   only as an outside-UI fallback (finishable -> -1, else first card).
+5. AUTO-PASS EMPTY CHAINS: an empty non-forced SELECT_CHAIN list (the
+   battle-resolve "A/B player may respond" flood - each attack step
+   asks BOTH players) is answered -1 immediately with a status line
+   ("X has no responses - passing") instead of opening a Pass-only
+   popup dozens of times.
+6. CARD-STATE OVERLAY = ONE CENTERED BADGE (~55% card width) on the
+   VISIBLE face only, unshaded + no depth test, render order through
+   the MATERIAL's render_priority (Godot 4 has no GeometryInstance
+   render_priority - the assignment was a silent SCRIPT ERROR on every
+   card build; fixed). Popup thumbnails show the same single centered
+   mark (badges stack in a column only when several states coexist).
+7. PHASE PILL: vivid blue tint at full alpha + emission glow + a slow
+   breathing pulse (scale 1.0 -> 1.06, _pulse_phase_button with a
+   killed-and-reset tween; get_meta(name, default) warned even with a
+   default -> has_meta gate - another silent error, 834 occurrences in
+   one test, fixed).
+8. LEVEL/RANK STAR TEXT: remove_theme_color_override also strips the
+   .tscn's BLACK theme override (the level/rank/pendulum counts fell
+   back to the light THEME color in every live preview). Base colors
+   are captured at ready and restored on clear (_clear_label_color).
+9. PILE VIEWER: grave/banished entries overlay the CAUSE CARD thumbnail
+   + reason icon at the art's bottom (the effect's card / the attacker
+   / the card that used this one), and cards the client KNOWS inside a
+   cover pile render their face (deck top cards seen via MSG_MOVE
+   before a shuffle, the owner's extra deck) - opponent piles stay
+   covered.
+10. C0 WARNING SUPPRESSED: card code 0 is the engine's internal temp
+    card - the scriptless notice is suppressed for it entirely.
+
+Verification this round: TestDuel SINGLE + SELF + TAG all PASS (0 script
+errors, 0 retries, 0 mirror desyncs), battle_effect_check 11/0,
+ritual_unselect_check 8/0 (round 30 test: Black Illusion Ritual ->
+Relinquished through all SELECT_UNSELECT_CARD rounds with ZERO retries,
+material lands with the ritual release reason), state_mirror_check 37/0,
+response_popup_check 33/0 (restructured: the live empty-chain
+auto-pass is verified, thumbnail checks synthetic), format_check 520/0,
+console_reason_check 47/0, self_view_swing_check 4/0, DebugPanelCheck,
+popup_standalone_check 17/0, EngineProbe + ShotDuel (4 screenshots
+VLM-checked) all PASS. libgd_ocg.so rebuilt (subfolder preload) and
+mirrored into bin/. Two silent Godot-4 API errors fixed
+(render_priority on MeshInstance3D, get_meta_or_null - neither exists
+in Godot 4). No script errors remain in any harness run.
+
+Needs checking (owner verification list for round 30)
+
+1. Fresh install: card effects run out of the box (the script pack
+   ships in script/ - including unofficial-card aux libraries).
+2. Ritual summon (Black Illusion Ritual / Relinquished or any ritual):
+   YOU pick the material card by card (glow + thumbnail list, click a
+   picked card again to take it back), Finish ends it - no retry
+   storms, no stopped duels.
+3. Battle: the "A/B player may respond" windows with nothing to chain
+   auto-pass with a status line - only real chain windows open the
+   pick UI.
+4. A negated card shows ONE centered ban-circle badge (front or back
+   face as visible); forbidden shows the dark bar badge.
+5. The current phase pill glows vivid blue and breathes; the others
+   dim (enabled 0.62, disabled 0.30 alpha).
+6. Duel preview: level/rank star counts read DARK (as in the deck
+   editor), green/red only while modified.
+7. Pile viewer: grave/banished entries carry the cause card + icon at
+   the art's bottom; your own extra deck shows real faces; deck tops
+   seen before a shuffle render their face.
+
+Round 29 delivered - THE PLAYER-AGENCY + LIVE-STATE ROUND. Every point
+from the owner's new report was root-caused against the actual C++ core
+(rust-extension/ocgcore/ygopro-core, freshly cloned) and fixed:
+
+1. BATTLE-RESOLVE "that was not a valid choice" LOOP: the core REJECTS
+   a -1 answer on a FORCED SELECT_CHAIN (playerop.cpp - `if(!forced &&
+   returns == -1)` then `< 0` -> MSG_RETRY), and our chain popup ALWAYS
+   offered a Pass button - every forced prompt (trigger_f windows,
+   forced activations) MSG_RETRY'd, re-presented, and re-answered the
+   same way: the reported "a lot of 'A/B player may response' with 'not
+   a valid choice'". The popup now HIDES Pass while forced (note: "This
+   activation is forced - pick a card"); free prompts keep Pass. The
+   repeated windows themselves are the engine's damage-step response
+   opportunities - each is now answered correctly on the first click.
+2. TRIBUTE / MATERIAL AUTO-PICK REVERTED (owner: "should be player able
+   to select monster to tribute... currently the system automatically
+   chooses first monsters from left to right"): MSG_SELECT_TRIBUTE and
+   MSG_SELECT_SUM now present the SAME glow / thumbnail-popup / Confirm
+   flow as SELECT_CARD (removed from _is_auto_answered_kind and
+   _auto_fallback_prompt). SELECT_SUM gets a LIVE sum readout in the
+   pick bar (DuelMessages.validate_sum mirrors the core's
+   select_sum_check1 exact walk + the k-greater mx/mn formula - the
+   Confirm gate stays honest client-side).
+3. "BATTLE PROTECTION IGNORED" INVESTIGATED WITH A REAL HARNESS:
+   tests/battle_effect_check.gd runs Dragonecro Nethersoul Dragon
+   (8198620 - "Monsters cannot be destroyed by battle with this card")
+   into an equal-ATK battle twice - WITH the script pack the battle
+   target SURVIVES, WITHOUT the pack both monsters die (the negative
+   control). The ocgapi binding + script application are CORRECT for
+   scripted cards; the owner's broken case is a custom/scriptless card
+   (Dragonecro's own text also does not protect itself - the script's
+   target function covers only the battle OPPONENT).
+4. "EFFECT ON SUMMON DID NOT HAPPEN" INVESTIGATED THE SAME WAY: Green
+   Gadget's Normal Summon asks SELECT_EFFECTYN (code 41172955) through
+   the real engine, YES runs the search, Red Gadget lands in the hand -
+   the trigger pipeline works for scripted cards; the report's card is
+   again scriptless/custom (or its trigger was Passed in a chain
+   window).
+5. CARD-STATE OVERLAYS (negated / forbidden): QUERY_FULL now includes
+   QUERY_STATUS + QUERY_BASE_(ATK/DEF) (DuelConstants); the live status
+   word reaches the mirror (card.live.status) and drives (a) a small
+   ban-circle / forbidden badge quad on BOTH faces of every 3D card
+   (duel_card_view.set_state_overlay - STATUS_DISABLED =
+   "effects negated", STATUS_FORBIDDEN = "cannot be used"; textures
+   generated procedurally in duel_state_badges.gd), and (b) the same
+   badges in the thumbnails of the response popups (entries carry
+   `status`).
+6. PILE HIGHLIGHT + ACTIVATE ACTION: while an idle/battle prompt is
+   live, any deck / extra / grave / banished pile holding an
+   activatable chain card GLOWS (pulsing gold on the pile tile -
+   duel_view_3d.set_pile_highlight); the pile context menu gains
+   "Activate (N)" next to View, which opens the ACTIVATE-PICK popup
+   (one thumbnail per activatable card, pick one + Confirm) and answers
+   the live prompt with that chain entry (idle command 5 / battle
+   command 0).
+7. PLAYER STATE POPUP (avatar click): the HUD plates are clickable -
+   the popup lists the player's NON-DEFAULT states with reasons:
+   first-turn attack ban (duel rule), draw count this turn (with the
+   causing card when a multi-draw resolved under a chain link),
+   normal-summon-used / special summons / attacks this turn, the
+   engine's own PLAYER_HINT restrictions (PHINT_DESC_ADD - the core
+   announces "cannot attack"-style ongoing effects) and the negated /
+   forbidden field cards by name (DuelState tracks player_hints +
+   per-turn facts; MSG_PLAYER_HINT/MSG_CARD_HINT are applied to the
+   mirror).
+8. LIVE CARD PREVIEW: hovering a duel card merges the database row
+   with the engine's live values. atk/def: current vs base -> GREEN /
+   RED (temp modifications), base vs printed (or a "?" turning
+   concrete) -> dark REPLACED foreground; level / rank / pendulum
+   scale: green / red by sign (the engine reports one combined value -
+   no base split exists); a REPLACED name (the engine's alias) shows
+   the new name dark, a REPLACED race swaps the race icon with a dark
+   plate behind it, attribute / card-type changes just swap the related
+   icon / badge (the art stays the original), and the engine's
+   per-card CHINT_DESC hints append under the description. Re-hovering
+   an unchanged card does not replay the flip (live-value key).
+9. PHASE BUTTON VISIBILITY (owner: "more visible color of current
+   active phase's button"): the current phase pill is a warm gold at
+   full alpha with a bright, heavier label - the active phase reads at
+   a glance from either side of the table.
+10. Face-down deck/extra cards in SELECT popups keep their real
+   thumbnails - the core always writes real codes in SELECT_CARD lists
+   (playerop.cpp), so the engine-revealed cards show their art (round
+   28 behavior, now documented in S18).
+
+Verification this round: TestDuel SINGLE + SELF PASS (401 prompts, 0
+retries, 0 mirror desyncs, field-card click green), battle_effect_check
+(11/0 - the with/without-script battle control), response_popup_check
+41/0 (forced-Pass hidden, state badges, activate-pick), state_mirror_check
+37/0 (incl. the validate_sum matrix), format_check 520/0,
+self_view_swing_check 4/0, console_reason_check, DebugPanelCheck and
+popup_standalone_check all PASS. Harness: godot 4.6-stable headless,
+libgd_ocg.so rebuilt from the current core master, ProjectIgnis
+CardScripts pack (script/official + root scriptlib) in user://script.
+
+Needs checking (owner verification list for round 29)
+
+1. Tribute summon: you now PICK the tribute monsters (gold glow + the
+   pick bar; Confirm summons) - no more automatic left-to-right picks.
+   Synchro/xyz material picks show a running sum ("target 8 - current
+   base 6") and Confirm stays enabled only while the engine would
+   accept the set.
+2. Battle resolve: forced "A/B player may respond" windows show NO Pass
+   button ("This activation is forced - pick a card") - the
+   "not a valid choice" retry spam is gone; free windows still Pass.
+3. A card with effects negated (Skill Drain style) shows the red ban
+   badge on its 3D card AND in popup thumbnails; forbidden cards show
+   the dark bar badge.
+4. While a pile (deck/extra/grave/banished) holds an activatable card,
+   the pile tile glows; its context menu offers "Activate (N)" ->
+   pick a card -> Confirm -> it activates.
+5. Click your avatar plate: the popup lists non-default states with
+   reasons (first turn cannot attack, draw count 2 by <card>, normal
+   summon used, attacks declared, engine-announced restrictions,
+   negated cards by name).
+6. Hover a modified monster: ATK/DEF show green/red for boosts/drops,
+   dark for replaced values ("?" -> number, "becomes X" sets), level /
+   scale changes color by sign, a replaced name shows the new name
+   dark, a replaced race swaps the icon with a dark backdrop, changed
+   attribute/type just swap the icon/badge.
+7. The current phase button is clearly lit (warm gold) at all times.
+8. Cards with missing scripts STILL announce themselves once with the
+   actionable reason (custom / Rush / prerelease / pack-missing) -
+   those play without their scripted effects by design; Dragonecro-
+   style official cards apply their battle protection (see
+   tests/battle_effect_check.gd).
+
+Round 28 delivered - THE SELECTION POPUP + CAUSE-TEXT + MIRROR
+INTEGRITY ROUND. Every symptom from the owner's new debugger log + the
+fresh JSONL duel dump (Exodia vs illusion, self mode) was root-caused
+against the actual C++ core source (rust-extension/ocgcore/ygopro-core,
+cloned at build time) and fixed:
+
+1. SELECTION POPUP WITH THUMBNAILS: SELECT_CARD prompts that include
+   cards NOT clickable on the 3D board (deck / graveyard / extra deck /
+   banished / the far side's hand - exactly the owner's "cannot select
+   deck or grave cards directly, we need popup thumbnails") now open a
+   thumbnail popup (DuelResponsePopup.open_select): one entry per
+   selectable card with location badges, click-to-toggle with min / max
+   / cancel rules, a count + Confirm / Cancel footer, auto-confirm at
+   exact fill, hover-inspect previews, and BOTH interfaces pick the
+   same set (3D clicks glow gold steady when picked). Pure field /
+   own-hand selections keep the 3D glow flow (no popup clutter).
+2. SMART POPUP POSITIONING: the select popup anchors NEAR the pane
+   point of the selectable cards' own board spots (pile tiles / hand
+   strip average) and NEVER covers the acting player's hand band; the
+   chain popup's centered placement now pushes itself off the hand band
+   too ("popup covering its hand cards, so not able to select hand
+   cards"). Everything clamps fully inside the pane.
+3. SELF-MODE VIEW SWITCHING hardened: the responder swing skips
+   prompts that get AUTO-ANSWERED (tribute / sum / counter / announce
+   - no pointless flicker), and _present_prompt's default branch now
+   restores the turn player's view right after an auto-answer (the
+   view used to linger on the wrong side until the next turn).
+4. THE 145 MIRROR DESYNCS ("Deck of player 0: engine [X, A, B ...] vs
+   mirror [A, B ..., X]"): a MOVE into the deck reported the card's
+   FINAL list index (field.cpp add_card + get_info_location: seq 0 =
+   BOTTOM = insert at front, seq size-1 = TOP = append) but the
+   mirror's deck branch tested a meaningless "== 1 -> push_front, else
+   append" (add_card INPUT semantics) - a card returned to the deck
+   BOTTOM was APPENDED to the top instead, rotating the whole list by
+   one for the rest of the duel. Deck / extra inserts now honor the
+   reported final index.
+5. CARD IDENTITY AUTHORITY: _apply_move TRUSTED the mirror's
+   from-slot object and discarded the engine's MOVE code - any slot
+   drift moved the WRONG card object (the owner's exact symptom: a
+   drawn trap answered prompts as the monster sharing its slot; the
+   grave later showed the monster's thumbnail with a wrong cause
+   text). The engine's code now WINS every move (in-place repair +
+   a recorded IDENTITY REPAIRED note for the JSONL), idlecmd action
+   matching and selection-index lookups gained a same-controller
+   same-location CODE fallback, and the debug verifier became a
+   SELF-HEALER: a desynced zone is resynced from the engine's
+   authoritative query on the spot (healed zones are counted; only
+   unhealable desyncs still count as desyncs).
+6. WRONG GRAVE CAUSE TEXTS (banish-by-effect read "Lost in battle",
+   used-up spells/traps read "Used as Ritual Material for X",
+   battle destroys read "destroyed by card effect"): the GDScript
+   REASON_* table was hand-written and shifted almost everywhere
+   (REASON_EFFECT sat on the BATTLE bit and vice versa; REASON_RULE
+   sat on the RETURN bit). It is now the EXACT 1:1 mirror of the
+   engine's ocgapi_constants.h (verified against the C++ clone), the
+   reason_text / reason_text_full / reason_icon_path decoders were
+   rewritten on the true bits (battle destroy = 0x21, effect destroy
+   = 0x41, banish-by-effect = 0x40 -> "Sent by an effect", used-up
+   S/T = 0x400 -> "Sent after it resolved", hand limit 0x4400,
+   ritual material = RELEASE|RITUAL|MATERIAL with the summoned
+   monster as cause ...), and the cause-card attachment (battle
+   attacker / chain trigger / material-for-summon backfill) works on
+   the true bits. tests/console_reason_check.gd now asserts the raw
+   engine wire composites.
+7. "NO SCRIPT FOR CARD c..." WHY: the owner's deck mixes custom
+   BabelCDB cards (Pot of Sloth, Nightmare Hands ...), Rush Duel
+   cards (160411003 ...) and prerelease cards (Exodia the Obliterator
+   ...) - those have NO c*.lua anywhere (the EDOPro pack has none for
+   them), so the core logs the informational initial_effect error and
+   the card plays without its scripted effects (all OFFICIAL cards in
+   the same duel ran green). The one-time-per-card warning is now
+   NAMED and CLASSIFIED ("Rush Duel card: no OCG script exists" /
+   "prerelease card" / "no script pack installed - drop an EDOPro
+   pack into user://script" / "the installed pack is missing this
+   official card - update it"), detected via the cdb ot flags + a
+   real scan of the script roots (c*.lua presence), and reaches the
+   status line, not just the log. The messages are expected for
+   custom/rush/prerelease cards - not a bug to zero out.
+8. THE RUST PORT self-seeding hypothesis was DISPROVEN against the
+   live pack (modern ProjectIgnis scripts use "function s.initial_
+   effect(c)" directly, no s[id] indexing) - the C++ core at master
+   needs no seeding and neither does the ocgapi-rust port; no
+   interpreter change needed for the real pack.
+9. tests/state_mirror_check.gd (31 checks) pins the deck-insert
+   semantics, the engine-code authority + repair recording, the
+   zone self-heal and the REASON_* bit table itself.
+
+Verification this round: state_mirror_check 31/0 PASS, the reason
+matrix in console_reason_check asserts raw engine composites (0x21 /
+0x41 / 0x40 / 0x400 / 0x4400 / 0x4500 / materials), and response_
+popup_check gained a full SELECT-popup section (entries, badges,
+hand-band clearance, toggling, confirm). Run everything with the real
+harness: godot --headless --path . res://tests/... with the ProjectIgnis
+pack in user://script (tests/state_mirror_check.gd needs no engine).
+
+Needs checking (owner verification list for round 28)
+
+1. Any duel where an effect asks you to pick cards from the GRAVE /
+   DECK / BANISHED / EXTRA deck (or a mix): the thumbnail popup opens
+   near those piles, never over your hand; click thumbnails (or the
+   3D board where clickable), Confirm sends.
+2. SELF mode: when B answers during A's turn the view swings to B and
+   back to the turn player after the answer - including through
+   auto-answered tribute / sum / counter prompts (no stuck view).
+3. Grave / banished pile cause texts read correctly now: "Destroyed
+   by battle - <attacker>", "Destroyed by an effect - <card>",
+   "Sent by an effect - <card>", "Sent after it resolved" (used-up
+   spells/traps), "Tributed for the Summon of <monster>",
+   "Used as Ritual Material for <monster>" ...
+4. Cards that move back into the deck (to top or bottom): the F12
+   console shows ZERO mirror desyncs afterwards (previously every
+   such move rotated the mirror for the rest of the duel - the exact
+   Exodia-vs-illusion log's 145 desyncs).
+5. A drawn trap answers as a trap (its contextual actions are trap
+   actions; in the grave it shows its own art): the engine's MOVE
+   code is now the authority and the verifier self-heals any drift -
+   the JSONL records any "IDENTITY REPAIRED" / "MIRROR DESYNC (healed)"
+   entries when a repair ever fires.
+6. The scriptless-card warning now names the card and says WHY it
+   has no script (custom / Rush / prerelease vs missing pack) - for
+   custom cards those messages are expected and harmless.
+
+Round 27 delivered - THE INTERACTIVITY + IDENTITY ROUND. Every symptom
+from the owner's debugger log + report was root-caused and fixed, with
+the real runtime harness (Godot 4.6 binary, current EDOPro script pack
+in user://script, the CURRENT ProjectIgnis/BabelCDB databases):
+
+1. CANNOT INTERACT WITH FIELD'S CARDS (select to activate / attack /
+   flip summon / target picks): the ZONE TILES' picking colliders were
+   TALLER than the cards lying on them (tile box top 0.11 vs card
+   collider top ~0.097), and Godot physics picking delivers the input
+   to the CLOSEST collider only - every field-card click hit the tile
+   and did nothing. The tile colliders are now thin + low (top 0.03,
+   under every card), and the picking toggles are unambiguous: during
+   a ZONE selection all card picking is off, during a CARD selection
+   all tile picking is off (R19). TestDuel now CLICKS a field monster
+   through the real mouse pipeline every run (single/self/tag/puzzle).
+2. PLAYER B / "CARDS IDENTITIES BROKEN" (monsters as spell / trap
+   cards, extra cards landing in the main deck, the mirror-desync
+   spam "Deck of player 1: engine [26] vs mirror [24]"): TWO layers.
+   (a) The card database feed covered ONLY the primary deck - a self /
+   tag second deck's cards never reached the engine, so they played at
+   type 0 (render + act as spell cards, effects dead, extra-deck cards
+   redirected into the main deck by add_card). The feed now covers
+   EVERY deck (S25). (b) The bundled cards.cdb predated the user's deck:
+   the current BabelCDB distribution (cards.cdb + rush + prerelease +
+   unofficial + skills, 25k+ rows) is bundled now, so newest-set decks
+   resolve identities + option strings (S24). Unknown cards are
+   reported on the status line + the debug recorder.
+3. The deck feed/mirror now follows the ENGINE's own add_card redirect
+   rules (extra-deck monster -> extra pile wherever listed; anything
+   else in #extra -> main deck) - the R17 mirror verification stays
+   ZERO-desync even for mis-built decks (S26). The user's exact log
+   (deck desyncs all duel) reproduces GREEN now.
+4. OPTIONS MESSAGES carry USEFUL EXPLANATIONS: effect-description
+   numbers decode with the EDOPro formula (`code >> 20` / low 20 bits
+   - card str tables via the cdb `texts` rows, system strings via the
+   bundled `res://strings.conf`): SELECT_OPTION buttons show their real
+   texts, YESNO / EFFECTYN show the decoded QUESTION, HINT_SELECTMSG
+   texts head the selects they explain ("Select cards to destroy"),
+   HINT_MESSAGE texts reach the status line (S24).
+5. OWN SET CARDS: face-down set rendering for BOTH sides (round-26's
+   art-up-for-owner REVERTED per the owner's clarification) - the owner
+   peeks through the hover / focus PREVIEW panel instead (R18).
+6. DEBUG DISPLAY + SAVE: F12 never fired without GUI focus
+   (_unhandled_key_input only runs along the focus chain - the duel
+   keys Tab/arrows/Enter/B/M/E/Esc/F12 were ALL dead until some 2D
+   button was clicked first); the routing now uses _unhandled_input
+   (R21). The console gained an "Open folder" button that reveals the
+   hidden user://debug directory in the system file manager (the
+   "where are my saved logs" answer). tests/DebugPanelCheck.tscn
+   verifies panel display + JSONL save end to end.
+7. The 4 analyzer warnings from the owner's debugger log are fixed
+   (unused `with_code` param in duel_debug.gd; the three shadowed
+   `face_visible` static-function params in duel_card_view.gd).
+8. The puzzle's opp-grave card 42078134 (gone from the current db) was
+   replaced with an existing card; the format_check expectations were
+   rewritten RELATION-based (the mat spacing evolved and 184/550 frozen
+   absolute expectations had rotted) - 520 checks, 0 failures now.
+
+Verification this round: godot --headless TestDuel SINGLE / SELF (with
+the user's Chimera deck as the second deck!) / TAG / PUZZLE all RESULT
+PASS with ZERO core errors, ZERO retries and ZERO mirror desyncs, and
+the field-card click stage green in every mode; response_popup_check,
+console_reason_check, format_check (520/0) and the new
+DebugPanelCheck all PASS; a screenshot review confirmed own set cards
+render the card back.
+
+Needs checking (owner verification list for round 27)
+
+1. Start any duel and CLICK your monsters / set spells on the FIELD -
+   the action panel opens (activate / attack / repos / view), flip
+   summon works through it, and target-select prompts (SELECT_CARD)
+   accept clicks on the highlighted cards.
+2. SELF mode with a second deck: player B's cards keep their real
+   identities (monsters render and play as monsters, extra deck cards
+   stay in the extra pile, effects work) - no "Deck of player 1"
+   desync spam in the F12 console (0 desyncs all duel).
+3. Options / yes-no prompts show the actual question text ("Direct
+   attack?", "Equip 1 monster your opponent controls ...") - the
+   strings.conf + cdb str tables ship with the project now; your
+   newest-set cards exist in the bundled cdb (cards missing from it
+   are called out on the status line once per duel).
+4. Your OWN set cards lie face-down (card back) but hover / focus
+   previews them; the opponent's sets stay covered and are NOT
+   previewable.
+5. F12 opens the debug console WITHOUT clicking anything first (so do
+   Tab / arrows / Enter / the phase keys); "Save log" writes the JSONL
+   and "Open folder" opens user://debug in your file manager.
+
+Round 26 delivered - THE SCRIPTLIB + DEBUG ROUND. Every reported
+dueling-system symptom was root-caused with a REAL runtime harness
+(Godot 4.6 stable binary + the actual EDOPro script pack from
+ProjectIgnis/CardScripts installed into user://script):
+
+1. CARD EFFECTS "SWITCHED" / PARTIAL: the bundled `res://script`
+   subset SHADOWED the pack's scriptlib - the extension preloaded
+   non-card .lua files deduped BY NAME, so the pack's constant.lua /
+   utility.lua (which define `Cost`, `aux.FunctionWithNamedArgs`,
+   modern EFFECT_FLAG_* ...) never loaded, and every pack proc_*.lua +
+   cards_specific_functions.lua half-crashed at load. Cards ended up
+   with NO or PARTIALLY REGISTERED effects - the engine-side
+   explanation for "effects behave wrong / switched". The preload is
+   now per (root, file) in ROOT order with constant.lua+utility.lua
+   first within each root (R16).
+2. `GetID` nil ("no script for card cXXX - it plays without its
+   effects"): the PUZZLE path called `recreate()` BEFORE
+   `set_script_roots()`, so the scriptlib preload ran with empty
+   roots - `utility.lua` (which defines GetID) never loaded and every
+   card script died at line 3. Fixed on both layers: the driver feeds
+   db+roots BEFORE recreate, and `OcgDuel.set_script_roots` re-preloads
+   the scriptlib into a live duel (order can never matter again).
+3. THE ENGINE ITSELF was rebuilt from the current ygopro-core master
+   (`rust-extension/build-ocgcore.sh` + `build.sh`): the previously
+   shipped libgd_ocg.so predated the modern scriptlib functions the
+   current script pack calls. bin/libgd_ocg.so now matches the pack.
+4. THE DUEL DEBUG SYSTEM (S21): DuelDriver.debug (DuelDebugRecorder)
+   records every event / prompt / response / log line into a bounded
+   ring; after EVERY batch it VERIFIES the client mirror against the
+   engine's own zone queries and records desyncs with both code lists
+   (the "cards switched between the players" detector). The F12 debug
+   console (duel_debug_panel.gd) shows the live buffer with filters +
+   stats; "Save log" dumps user://debug/duel_debug_*.jsonl; duels that
+   end with errors/desyncs/retries AUTO-dump their log.
+5. CAUSE MESSAGES (S22): every grave/banished card tracks the CAUSE
+   card (battle attacker / chain trigger / the summon that consumed
+   tributes-materials, backfilled from MSG_SUMMONING family events);
+   the pile viewer overlays each entry's thumbnail with the cause
+   card's smaller thumbnail + the reason icon, the reason line + status
+   line read "Destroyed by battle - Blue-Eyes White Dragon" /
+   "Tributed for the Summon of ..." (reason_text_full +
+   reason_icon_path in DuelConstants).
+6. OWN SET CARDS VISIBLE (S23): a set card renders its ART up for its
+   OWNER (defense cards stay sideways; only the opponent's sets show
+   the cover), the lazy art loader prefetches the viewer's own sets.
+7. MIRROR GAPS the new verification caught and this round fixed:
+   the EXTRA DECK was fed to the engine but never seeded into the
+   client mirror (the pile read 0 all duel), and the puzzle placement
+   now follows the core's add_card redirect (non-extra-deck monsters
+   placed into the extra pile go to the deck, exactly like the engine).
+8. ocgapi-rust re-verified green on the current toolchain (17 tests
+   scriptless, 28 with the scripts feature); it stays the experimental
+   pure-Rust port (PORTING_STATUS.md tracks the remaining ~150
+   scriptlib functions + operations + chain solving) - the game's duel
+   path keeps the battle-tested C++ core through gd_ocg.
+9. All 20 GDScript analyzer warnings from the owner's debugger log
+   fixed (shadowed vars, unused vars/params, integer division, the
+   narrowing conversion, the incompatible ternary, the confusable
+   local, the colinear look_at guard) with zero behavior change.
+
+Verification this round: godot --headless TestDuel with the FULL script
+pack: SINGLE / SELF / TAG / PUZZLE all RESULT PASS with ZERO core
+errors and ZERO mirror desyncs (the recorder verifies every batch);
+the puzzle runs with all card scripts loading (no GetID / no script
+lines at all).
+
+Needs checking (owner verification list for Round 26)
+
+1. Drop the same EDOPro script pack into user://script and start any
+   duel: card effects all work (summons, activations, tributes,
+   materials); the console shows no "[ocgcore] ... nil value" lines.
+2. Set a card face-down (monster def-set / spell set): YOUR set cards
+   show their art on the field (sideways for defense) - only the
+   opponent's sets show the back; hovering your own set previews it.
+3. Open a graveyard / banished pile after some interaction: entries
+   carry the cause overlay (small cause-card thumbnail + reason icon
+   at the bottom) and read "Destroyed by battle - X" /
+   "Tributed for the Summon of Y" / "Used as Fusion Material for Z".
+4. Press F12 (or the top-right Debug button): the console lists live
+   events / prompts / responses with filters + stats; "Save log"
+   writes user://debug/duel_debug_*.jsonl; end-of-duel errors auto-
+   dump the log.
+5. The extra-deck pile counts / contents now match the engine (pile
+   viewer shows the real cards; the debug console shows 0 desyncs).
+
 Round 25 delivered - THE FREEZE ROUND. Every report from the owner's
 checklist was root-caused with a REAL Godot runtime harness this round
 (a downloaded Godot 4.6 binary runs the actual Duel scene headlessly

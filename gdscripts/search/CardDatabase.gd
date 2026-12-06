@@ -46,14 +46,14 @@ const MERGE_VERSION := 2
 ## source missing a required column is skipped with a warning; missing
 ## str columns are simply left NULL.
 const DATAS_COLUMNS: PackedStringArray = [
-        "id", "ot", "alias", "setcode", "type",
-        "atk", "def", "level", "race", "attribute", "category",
+		"id", "ot", "alias", "setcode", "type",
+		"atk", "def", "level", "race", "attribute", "category",
 ]
 const TEXTS_REQUIRED: PackedStringArray = ["id", "name", "desc"]
 const TEXTS_ALL: PackedStringArray = [
-        "id", "name", "desc",
-        "str1", "str2", "str3", "str4", "str5", "str6", "str7", "str8",
-        "str9", "str10", "str11", "str12", "str13", "str14", "str15", "str16",
+		"id", "name", "desc",
+		"str1", "str2", "str3", "str4", "str5", "str6", "str7", "str8",
+		"str9", "str10", "str11", "str12", "str13", "str14", "str15", "str16",
 ]
 
 const _CREATE_DATAS_SQL := """
@@ -88,10 +88,18 @@ var current_path := ""
 var _card_cache: Dictionary[int, Dictionary] = {}
 var _name_cache: Dictionary[int, String] = {}
 var _desc_cache: Dictionary[int, String] = {}
+## System strings (classic ygopro `strings.conf`, `!system <index> <text>`),
+## used to decode the engine's effect-description numbers (option
+## prompts, yes/no questions, select hints). Loaded from user://strings.conf
+## (override) then res://strings.conf.
+var _sys_strings: Dictionary[int, String] = {}
+
+const USER_STRINGS_CONF := "user://strings.conf"
+const RES_STRINGS_CONF := "res://strings.conf"
 
 
 func _ready() -> void:
-        open_database()
+		open_database()
 
 
 ## Opens the database layer. Without an argument the cdb folders are
@@ -100,84 +108,85 @@ func _ready() -> void:
 ## over the merged tables. An explicit path merges exactly that one file
 ## into a throwaway database (the normal cache stays untouched).
 func open_database(path: String = "") -> bool:
-        var files: Array[String] = []
-        if path == "":
-                files = discover_cdb_files()
-        else:
-                files.append(path)
-        if files.is_empty():
-                push_error("No .cdb card database found in: " + ", ".join(CDB_FOLDERS))
-                return false
+		var files: Array[String] = []
+		if path == "":
+				files = discover_cdb_files()
+		else:
+				files.append(path)
+		if files.is_empty():
+				push_error("No .cdb card database found in: " + ", ".join(CDB_FOLDERS))
+				return false
 
-        if db != null:
-                close_database()
+		if db != null:
+				close_database()
 
-        # Merge order: cards.cdb first (wins duplicate ids), then the rest
-        # alphabetically - deterministic, official data never gets shadowed.
-        var ordered := _priority_order(files)
+		# Merge order: cards.cdb first (wins duplicate ids), then the rest
+		# alphabetically - deterministic, official data never gets shadowed.
+		var ordered := _priority_order(files)
 
-        # One-off opens (explicit path) use their own throwaway merge file
-        # so the normal cache is never polluted.
-        var use_cache := path == ""
-        var merged_path := CACHE_DIR.path_join(MERGED_DB_NAME)
-        if not use_cache:
-                merged_path = CACHE_DIR.path_join("oneoff.cdb")
+		# One-off opens (explicit path) use their own throwaway merge file
+		# so the normal cache is never polluted.
+		var use_cache := path == ""
+		var merged_path := CACHE_DIR.path_join(MERGED_DB_NAME)
+		if not use_cache:
+				merged_path = CACHE_DIR.path_join("oneoff.cdb")
 
-        if not use_cache or _merge_needed(ordered, merged_path):
-                if not _rebuild_merged_database(ordered, merged_path, use_cache):
-                        return false
-        else:
-                # Fast path: sources unchanged since the last successful merge.
-                print("cdb: merged cache up to date, opening it directly")
+		if not use_cache or _merge_needed(ordered, merged_path):
+				if not _rebuild_merged_database(ordered, merged_path, use_cache):
+						return false
+		else:
+				# Fast path: sources unchanged since the last successful merge.
+				print("cdb: merged cache up to date, opening it directly")
 
-        if not _open_merged(merged_path):
-                if not use_cache:
-                        return false
-                # A cache this broken would break every startup - rebuild
-                print("cdb: merged cache unreadable, rebuilding...")
-                if not _rebuild_merged_database(ordered, merged_path, use_cache):
-                        return false
-                if not _open_merged(merged_path):
-                        return false
+		if not _open_merged(merged_path):
+				if not use_cache:
+						return false
+				# A cache this broken would break every startup - rebuild
+				print("cdb: merged cache unreadable, rebuilding...")
+				if not _rebuild_merged_database(ordered, merged_path, use_cache):
+						return false
+				if not _open_merged(merged_path):
+						return false
 
-        # Safety net: a corrupt or foreign cache file must rebuild, not
-        # break the editor.
-        if not _has_all_columns(_table_columns_on(db, "main", "datas"), DATAS_COLUMNS):
-                if not use_cache:
-                        push_error("cdb: merged database has no standard datas table")
-                        close_database()
-                        return false
-                print("cdb: merged cache invalid, rebuilding...")
-                close_database()
-                if not _rebuild_merged_database(ordered, merged_path, use_cache):
-                        return false
-                if not _open_merged(merged_path):
-                        return false
+		# Safety net: a corrupt or foreign cache file must rebuild, not
+		# break the editor.
+		if not _has_all_columns(_table_columns_on(db, "main", "datas"), DATAS_COLUMNS):
+				if not use_cache:
+						push_error("cdb: merged database has no standard datas table")
+						close_database()
+						return false
+				print("cdb: merged cache invalid, rebuilding...")
+				close_database()
+				if not _rebuild_merged_database(ordered, merged_path, use_cache):
+						return false
+				if not _open_merged(merged_path):
+						return false
 
-        _card_cache.clear()
-        _name_cache.clear()
-        _desc_cache.clear()
+		_card_cache.clear()
+		_name_cache.clear()
+		_desc_cache.clear()
+		_load_sys_strings()
 
-        _create_unified_views()
+		_create_unified_views()
 
-        # PRELOAD ALL CARDS INTO MEMORY (from the merged database via views)
-        print("Preloading card database into memory...")
-        _preload_all_cards()
+		# PRELOAD ALL CARDS INTO MEMORY (from the merged database via views)
+		print("Preloading card database into memory...")
+		_preload_all_cards()
 
-        database_opened.emit()
-        return true
+		database_opened.emit()
+		return true
 
 
 ## Opens the merged database file on `db` (fresh connection).
 func _open_merged(merged_path: String) -> bool:
-        db = SQLite.new()
-        db.path = merged_path
-        if db.open_db():
-                current_path = merged_path
-                return true
-        push_error("Failed to open merged card database: " + merged_path)
-        db = null
-        return false
+		db = SQLite.new()
+		db.path = merged_path
+		if db.open_db():
+				current_path = merged_path
+				return true
+		push_error("Failed to open merged card database: " + merged_path)
+		db = null
+		return false
 
 
 ## Scans every cdb folder and returns the .cdb files found (any file
@@ -185,39 +194,39 @@ func _open_merged(merged_path: String) -> bool:
 ## the merge order - and with it the duplicate-id resolution - is
 ## deterministic.
 func discover_cdb_files() -> Array[String]:
-        var by_name := {}   # file name -> first folder's path for it
-        for folder in CDB_FOLDERS:
-                var dir := DirAccess.open(folder)
-                if dir == null:
-                        continue
-                dir.list_dir_begin()
-                var fname := dir.get_next()
-                while fname != "":
-                        if not dir.current_is_dir() \
-                                        and fname.get_extension().to_lower() == "cdb" \
-                                        and not by_name.has(fname):
-                                by_name[fname] = folder.path_join(fname)
-                        fname = dir.get_next()
-                dir.list_dir_end()
-        var names := by_name.keys()
-        names.sort()
-        var paths: Array[String] = []
-        for fname in names:
-                paths.append(by_name[fname])
-        return paths
+		var by_name := {}   # file name -> first folder's path for it
+		for folder in CDB_FOLDERS:
+				var dir := DirAccess.open(folder)
+				if dir == null:
+						continue
+				dir.list_dir_begin()
+				var fname := dir.get_next()
+				while fname != "":
+						if not dir.current_is_dir() \
+										and fname.get_extension().to_lower() == "cdb" \
+										and not by_name.has(fname):
+								by_name[fname] = folder.path_join(fname)
+						fname = dir.get_next()
+				dir.list_dir_end()
+		var names := by_name.keys()
+		names.sort()
+		var paths: Array[String] = []
+		for fname in names:
+				paths.append(by_name[fname])
+		return paths
 
 
 ## Merge order: cards.cdb first (its data wins duplicate card ids),
 ## every other file alphabetically after it.
 func _priority_order(files: Array[String]) -> Array[String]:
-        var ordered: Array[String] = []
-        for path in files:
-                if path.get_file() == MAIN_DB_NAME:
-                        ordered.append(path)
-        for path in files:
-                if path.get_file() != MAIN_DB_NAME:
-                        ordered.append(path)
-        return ordered
+		var ordered: Array[String] = []
+		for path in files:
+				if path.get_file() == MAIN_DB_NAME:
+						ordered.append(path)
+		for path in files:
+				if path.get_file() != MAIN_DB_NAME:
+						ordered.append(path)
+		return ordered
 
 
 ## True when the merged cache must be (re)built: no cache yet, no
@@ -227,55 +236,55 @@ func _priority_order(files: Array[String]) -> Array[String]:
 ## last time also forces a rebuild - a transient failure (e.g. a file
 ## locked by antivirus) heals itself on the next start.
 func _merge_needed(files: Array[String], merged_path: String) -> bool:
-        if not FileAccess.file_exists(merged_path):
-                return true
-        var f := FileAccess.open(CACHE_DIR.path_join(MANIFEST_NAME), FileAccess.READ)
-        if f == null:
-                return true
-        var parsed = JSON.parse_string(f.get_as_text())
-        f.close()
-        if typeof(parsed) != TYPE_DICTIONARY:
-                return true
-        if int(parsed.get("version", 0)) != MERGE_VERSION:
-                return true
-        var stored = parsed.get("files", [])
-        if typeof(stored) != TYPE_ARRAY or stored.size() != files.size():
-                return true
-        for i in files.size():
-                var entry = stored[i]
-                if typeof(entry) != TYPE_DICTIONARY:
-                        return true
-                var fp := _file_fingerprint(files[i])
-                if str(entry.get("p", "")) != files[i] \
-                                or int(entry.get("s", -1)) != fp[0] \
-                                or int(entry.get("m", -1)) != fp[1]:
-                        return true
-        return false
+		if not FileAccess.file_exists(merged_path):
+				return true
+		var f := FileAccess.open(CACHE_DIR.path_join(MANIFEST_NAME), FileAccess.READ)
+		if f == null:
+				return true
+		var parsed = JSON.parse_string(f.get_as_text())
+		f.close()
+		if typeof(parsed) != TYPE_DICTIONARY:
+				return true
+		if int(parsed.get("version", 0)) != MERGE_VERSION:
+				return true
+		var stored = parsed.get("files", [])
+		if typeof(stored) != TYPE_ARRAY or stored.size() != files.size():
+				return true
+		for i in files.size():
+				var entry = stored[i]
+				if typeof(entry) != TYPE_DICTIONARY:
+						return true
+				var fp := _file_fingerprint(files[i])
+				if str(entry.get("p", "")) != files[i] \
+								or int(entry.get("s", -1)) != fp[0] \
+								or int(entry.get("m", -1)) != fp[1]:
+						return true
+		return false
 
 
 ## [size, mtime] of a file ([-1, 0] when unreadable).
 func _file_fingerprint(path: String) -> Array:
-        var size := -1
-        var f := FileAccess.open(path, FileAccess.READ)
-        if f != null:
-                size = f.get_length()
-                f.close()
-        return [size, int(FileAccess.get_modified_time(path))]
+		var size := -1
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f != null:
+				size = f.get_length()
+				f.close()
+		return [size, int(FileAccess.get_modified_time(path))]
 
 
 ## Writes the manifest describing exactly what was merged, so the next
 ## startup can skip the merge until a cdb file changes.
 func _write_manifest(files: Array[String]) -> void:
-        var entries: Array = []
-        for path in files:
-                var fp := _file_fingerprint(path)
-                entries.append({"p": path, "s": fp[0], "m": fp[1]})
-        var f := FileAccess.open(CACHE_DIR.path_join(MANIFEST_NAME), FileAccess.WRITE)
-        if f == null:
-                push_warning("cdb: could not write manifest (cache will be rebuilt next start)")
-                return
-        f.store_string(JSON.stringify({"version": MERGE_VERSION, "files": entries}, "\t"))
-        f.close()
+		var entries: Array = []
+		for path in files:
+				var fp := _file_fingerprint(path)
+				entries.append({"p": path, "s": fp[0], "m": fp[1]})
+		var f := FileAccess.open(CACHE_DIR.path_join(MANIFEST_NAME), FileAccess.WRITE)
+		if f == null:
+				push_warning("cdb: could not write manifest (cache will be rebuilt next start)")
+				return
+		f.store_string(JSON.stringify({"version": MERGE_VERSION, "files": entries}, "\t"))
+		f.close()
 
 
 ## (Re)builds the merged database from every source file. Sources are
@@ -289,52 +298,52 @@ func _write_manifest(files: Array[String]) -> void:
 ## on the next start instead of the gap being cached forever; one-off
 ## merges never touch the cache manifest.
 func _rebuild_merged_database(files: Array[String], merged_path: String, write_cache: bool) -> bool:
-        var t0 := Time.get_ticks_msec()
-        DirAccess.make_dir_recursive_absolute(CACHE_DIR)
+		var t0 := Time.get_ticks_msec()
+		DirAccess.make_dir_recursive_absolute(CACHE_DIR)
 
-        # Drop the old cache first: a half-finished merge must never be
-        # mistaken for a complete one later (manifest is only written after
-        # a successful merge).
-        _delete_cache_file(MANIFEST_NAME)
-        _delete_cache_file(MERGED_DB_NAME)
+		# Drop the old cache first: a half-finished merge must never be
+		# mistaken for a complete one later (manifest is only written after
+		# a successful merge).
+		_delete_cache_file(MANIFEST_NAME)
+		_delete_cache_file(MERGED_DB_NAME)
 
-        var dbm := SQLite.new()
-        dbm.path = merged_path
-        if not dbm.open_db():
-                push_error("cdb: cannot create merged database: " + merged_path)
-                return false
-        dbm.query("PRAGMA journal_mode=MEMORY;")
-        dbm.query("PRAGMA synchronous=OFF;")
-        dbm.query(_CREATE_DATAS_SQL)
-        dbm.query(_CREATE_TEXTS_SQL)
+		var dbm := SQLite.new()
+		dbm.path = merged_path
+		if not dbm.open_db():
+				push_error("cdb: cannot create merged database: " + merged_path)
+				return false
+		dbm.query("PRAGMA journal_mode=MEMORY;")
+		dbm.query("PRAGMA synchronous=OFF;")
+		dbm.query(_CREATE_DATAS_SQL)
+		dbm.query(_CREATE_TEXTS_SQL)
 
-        var merged := 0
-        var merged_files: Array[String] = []
-        var alias_no := 0
-        for path in files:
-                var abs_path := _prepare_source_path(path)
-                if abs_path == "":
-                        push_warning("cdb: file not accessible, skipped: " + path)
-                        continue
-                alias_no += 1
-                var alias := "cdb%d" % alias_no
-                # Single quotes inside the OS path must be doubled for SQL.
-                var sql_attach := "ATTACH DATABASE '%s' AS %s;" % [abs_path.replace("'", "''"), alias]
-                if not dbm.query(sql_attach):
-                        push_warning("cdb: ATTACH failed, skipped: " + abs_path)
-                        continue
-                if _merge_one_source(dbm, alias, path):
-                        merged += 1
-                        merged_files.append(path)
-                dbm.query("DETACH DATABASE %s;" % alias)
+		var merged := 0
+		var merged_files: Array[String] = []
+		var alias_no := 0
+		for path in files:
+				var abs_path := _prepare_source_path(path)
+				if abs_path == "":
+						push_warning("cdb: file not accessible, skipped: " + path)
+						continue
+				alias_no += 1
+				var alias := "cdb%d" % alias_no
+				# Single quotes inside the OS path must be doubled for SQL.
+				var sql_attach := "ATTACH DATABASE '%s' AS %s;" % [abs_path.replace("'", "''"), alias]
+				if not dbm.query(sql_attach):
+						push_warning("cdb: ATTACH failed, skipped: " + abs_path)
+						continue
+				if _merge_one_source(dbm, alias, path):
+						merged += 1
+						merged_files.append(path)
+				dbm.query("DETACH DATABASE %s;" % alias)
 
-        dbm.close_db()
-        if write_cache:
-                _write_manifest(merged_files)
-        print("cdb: merged %d/%d databases into %s (%d ms)" % [
-                merged, files.size(), merged_path, Time.get_ticks_msec() - t0,
-        ])
-        return true
+		dbm.close_db()
+		if write_cache:
+				_write_manifest(merged_files)
+		print("cdb: merged %d/%d databases into %s (%d ms)" % [
+				merged, files.size(), merged_path, Time.get_ticks_msec() - t0,
+		])
+		return true
 
 
 ## Copies one attached source into the merged tables. Columns are
@@ -343,35 +352,35 @@ func _rebuild_merged_database(files: Array[String], merged_path: String, write_c
 ## ignored. Duplicate card ids: INSERT OR IGNORE keeps the earlier
 ## file's row (cards.cdb, merged first, wins).
 func _merge_one_source(dbm: SQLite, alias: String, path: String) -> bool:
-        var d_cols := _table_columns_on(dbm, alias, "datas")
-        var t_cols := _table_columns_on(dbm, alias, "texts")
-        if not _has_all_columns(d_cols, DATAS_COLUMNS) \
-                        or not _has_all_columns(t_cols, TEXTS_REQUIRED):
-                push_warning("cdb: structure mismatch (needs standard ygopro"
-                                + " datas/texts tables), merged without it: " + path)
-                return false
-        var d_list := _quoted(DATAS_COLUMNS)
-        # Only the str columns the source actually has - missing ones stay
-        # NULL instead of failing the whole file.
-        var t_src: PackedStringArray = []
-        for col in TEXTS_ALL:
-                if col == "id" or col == "name" or col == "desc" or t_cols.has(col):
-                        t_src.append(col)
-        var t_list := _quoted(t_src)
-        # The % format operator binds TIGHTER than +, so a concatenated
-        # query MUST be parenthesized before % is applied to it - formatting
-        # only the second fragment was round 11's bug (a raw "%s" then
-        # reached SQLite: 'near "%": syntax error', every merge failed).
-        var sql_d := ("INSERT OR IGNORE INTO main.datas (%s)"
-                        + " SELECT %s FROM %s.datas;") % [d_list, d_list, alias]
-        var ok_d := dbm.query(sql_d)
-        var sql_t := ("INSERT OR IGNORE INTO main.texts (%s)"
-                        + " SELECT %s FROM %s.texts;") % [t_list, t_list, alias]
-        var ok_t := dbm.query(sql_t)
-        if not ok_d or not ok_t:
-                push_warning("cdb: merging failed, skipped: " + path)
-                return false
-        return true
+		var d_cols := _table_columns_on(dbm, alias, "datas")
+		var t_cols := _table_columns_on(dbm, alias, "texts")
+		if not _has_all_columns(d_cols, DATAS_COLUMNS) \
+						or not _has_all_columns(t_cols, TEXTS_REQUIRED):
+				push_warning("cdb: structure mismatch (needs standard ygopro"
+								+ " datas/texts tables), merged without it: " + path)
+				return false
+		var d_list := _quoted(DATAS_COLUMNS)
+		# Only the str columns the source actually has - missing ones stay
+		# NULL instead of failing the whole file.
+		var t_src: PackedStringArray = []
+		for col in TEXTS_ALL:
+				if col == "id" or col == "name" or col == "desc" or t_cols.has(col):
+						t_src.append(col)
+		var t_list := _quoted(t_src)
+		# The % format operator binds TIGHTER than +, so a concatenated
+		# query MUST be parenthesized before % is applied to it - formatting
+		# only the second fragment was round 11's bug (a raw "%s" then
+		# reached SQLite: 'near "%": syntax error', every merge failed).
+		var sql_d := ("INSERT OR IGNORE INTO main.datas (%s)"
+						+ " SELECT %s FROM %s.datas;") % [d_list, d_list, alias]
+		var ok_d := dbm.query(sql_d)
+		var sql_t := ("INSERT OR IGNORE INTO main.texts (%s)"
+						+ " SELECT %s FROM %s.texts;") % [t_list, t_list, alias]
+		var ok_t := dbm.query(sql_t)
+		if not ok_d or not ok_t:
+				push_warning("cdb: merging failed, skipped: " + path)
+				return false
+		return true
 
 
 ## SQLite ATTACH needs a real OS file path. res:// / user:// paths are
@@ -379,144 +388,144 @@ func _merge_one_source(dbm: SQLite, alias: String, path: String) -> bool:
 ## the virtual FS (packed inside an exported PCK) is copied once to
 ## user://cdb_cache/sources/ and the copy is attached.
 func _prepare_source_path(path: String) -> String:
-        var abs_path := ProjectSettings.globalize_path(path)
-        if FileAccess.file_exists(abs_path):
-                return abs_path
-        if not FileAccess.file_exists(path):
-                return ""   # does not exist at all
-        var src_dir := CACHE_DIR.path_join("sources")
-        DirAccess.make_dir_recursive_absolute(src_dir)
-        var cached := src_dir.path_join(path.get_file())
-        if not FileAccess.file_exists(cached) \
-                        or FileAccess.get_md5(path) != FileAccess.get_md5(cached):
-                var bytes := FileAccess.get_file_as_bytes(path)
-                if bytes.is_empty():
-                        return ""
-                var f := FileAccess.open(cached, FileAccess.WRITE)
-                if f == null:
-                        return ""
-                f.store_buffer(bytes)
-                f.close()
-        return ProjectSettings.globalize_path(cached)
+		var abs_path := ProjectSettings.globalize_path(path)
+		if FileAccess.file_exists(abs_path):
+				return abs_path
+		if not FileAccess.file_exists(path):
+				return ""   # does not exist at all
+		var src_dir := CACHE_DIR.path_join("sources")
+		DirAccess.make_dir_recursive_absolute(src_dir)
+		var cached := src_dir.path_join(path.get_file())
+		if not FileAccess.file_exists(cached) \
+						or FileAccess.get_md5(path) != FileAccess.get_md5(cached):
+				var bytes := FileAccess.get_file_as_bytes(path)
+				if bytes.is_empty():
+						return ""
+				var f := FileAccess.open(cached, FileAccess.WRITE)
+				if f == null:
+						return ""
+				f.store_buffer(bytes)
+				f.close()
+		return ProjectSettings.globalize_path(cached)
 
 
 ## (Re)creates the TEMP views every query uses: all_datas / all_texts
 ## over the merged tables, with the standard columns in standard order.
 func _create_unified_views() -> void:
-        db.query("DROP VIEW IF EXISTS temp.all_datas;")
-        db.query("DROP VIEW IF EXISTS temp.all_texts;")
-        db.query("CREATE TEMP VIEW all_datas AS SELECT %s FROM main.datas;"
-                        % _quoted(DATAS_COLUMNS))
-        db.query("CREATE TEMP VIEW all_texts AS SELECT %s FROM main.texts;"
-                        % _quoted(TEXTS_ALL))
+		db.query("DROP VIEW IF EXISTS temp.all_datas;")
+		db.query("DROP VIEW IF EXISTS temp.all_texts;")
+		db.query("CREATE TEMP VIEW all_datas AS SELECT %s FROM main.datas;"
+						% _quoted(DATAS_COLUMNS))
+		db.query("CREATE TEMP VIEW all_texts AS SELECT %s FROM main.texts;"
+						% _quoted(TEXTS_ALL))
 
 
 ## Deletes a file from the cache folder (missing files are fine).
 func _delete_cache_file(file_name: String) -> void:
-        var dir := DirAccess.open(CACHE_DIR)
-        if dir != null and dir.file_exists(file_name):
-                var err := dir.remove(file_name)
-                if err != OK:
-                        push_warning("cdb: could not delete cache file: " + file_name)
+		var dir := DirAccess.open(CACHE_DIR)
+		if dir != null and dir.file_exists(file_name):
+				var err := dir.remove(file_name)
+				if err != OK:
+						push_warning("cdb: could not delete cache file: " + file_name)
 
 
 ## Column names of <schema>.<table> (empty when the table is missing or
 ## the query fails - e.g. a corrupt file).
 func _table_columns_on(conn: SQLite, schema: String, table: String) -> PackedStringArray:
-        var cols: PackedStringArray = []
-        if conn == null or not conn.query("PRAGMA %s.table_info(%s);" % [schema, table]):
-                return cols
-        for row in conn.query_result:
-                cols.append(str(row.get("name", "")))
-        return cols
+		var cols: PackedStringArray = []
+		if conn == null or not conn.query("PRAGMA %s.table_info(%s);" % [schema, table]):
+				return cols
+		for row in conn.query_result:
+				cols.append(str(row.get("name", "")))
+		return cols
 
 
 ## Does `have` contain every column in `required`? Extra columns are
 ## fine - they are simply not merged.
 func _has_all_columns(have: PackedStringArray, required: PackedStringArray) -> bool:
-        for col in required:
-                if not have.has(col):
-                        return false
-        return true
+		for col in required:
+				if not have.has(col):
+						return false
+		return true
 
 
 ## Comma-separated quoted column list: "id", "ot", ...
 func _quoted(columns: PackedStringArray) -> String:
-        var quoted: PackedStringArray = []
-        for col in columns:
-                quoted.append('"%s"' % col)
-        return ", ".join(quoted)
+		var quoted: PackedStringArray = []
+		for col in columns:
+				quoted.append('"%s"' % col)
+		return ", ".join(quoted)
 
 
 func _preload_all_cards() -> void:
-        # Query the unified views instead of the base tables
-        var rows := query("""
-        SELECT *
-        FROM all_datas
-        JOIN all_texts ON all_datas.id = all_texts.id
-        """)
+		# Query the unified views instead of the base tables
+		var rows := query("""
+		SELECT *
+		FROM all_datas
+		JOIN all_texts ON all_datas.id = all_texts.id
+		""")
 
-        for row in rows:
-                var card_id = int(row["id"])
-                _card_cache[card_id] = row
-                _name_cache[card_id] = row.get("name", "")
-                _desc_cache[card_id] = row.get("desc", "")
+		for row in rows:
+				var card_id = int(row["id"])
+				_card_cache[card_id] = row
+				_name_cache[card_id] = row.get("name", "")
+				_desc_cache[card_id] = row.get("desc", "")
 
-        print("Preloaded ", _card_cache.size(), " cards.")
+		print("Preloaded ", _card_cache.size(), " cards.")
 
 
 func close_database() -> void:
 
-        if db == null:
-                return
+		if db == null:
+				return
 
-        db.close_db()
-        db = null
-        current_path = ""
+		db.close_db()
+		db = null
+		current_path = ""
 
-        database_closed.emit()
+		database_closed.emit()
 
 
 func query(sql: String) -> Array:
 
-        if db == null:
-                push_error("Database not opened")
-                return []
+		if db == null:
+				push_error("Database not opened")
+				return []
 
-        var success := db.query(sql)
+		var success := db.query(sql)
 
-        if !success:
-                push_error("SQL error:\n" + sql)
-                return []
+		if !success:
+				push_error("SQL error:\n" + sql)
+				return []
 
-        return db.query_result
+		return db.query_result
 
 
 func query_single(sql: String) -> Dictionary:
 
-        var rows := query(sql)
+		var rows := query(sql)
 
-        if rows.is_empty():
-                return {}
+		if rows.is_empty():
+				return {}
 
-        return rows[0]
+		return rows[0]
 
 
 func execute(sql: String) -> bool:
 
-        if db == null:
-                return false
+		if db == null:
+				return false
 
-        return db.query(sql)
+		return db.query(sql)
 
 
 func card_exists(card_id: int) -> bool:
 
-        var row := query_single(
-                "SELECT id FROM all_datas WHERE id=%d LIMIT 1" % card_id
-        )
+		var row := query_single(
+				"SELECT id FROM all_datas WHERE id=%d LIMIT 1" % card_id
+		)
 
-        return !row.is_empty()
+		return !row.is_empty()
 
 
 #
@@ -525,60 +534,136 @@ func card_exists(card_id: int) -> bool:
 
 
 func get_cards_batch(ids: Array[int]) -> Array[Dictionary]:
-        var cards: Array[Dictionary] = []
-        for id in ids:
-                var card := get_card(id)
-                if !card.is_empty():
-                        cards.append(card)
-        return cards
+		var cards: Array[Dictionary] = []
+		for id in ids:
+				var card := get_card(id)
+				if !card.is_empty():
+						cards.append(card)
+		return cards
 
 
 func get_card(card_id: int) -> Dictionary:
-        if _card_cache.has(card_id):
-                return _card_cache[card_id]
-        return {}
+		if _card_cache.has(card_id):
+				return _card_cache[card_id]
+		return {}
+
+
+# ============================================================
+# PROMPT STRINGS (effect descriptions / system strings)
+# ============================================================
+
+## One system string by its classic index ("", when unknown).
+func get_sys_string(index: int) -> String:
+		return str(_sys_strings.get(index, ""))
+
+## The card's str-table entry for a 0-based string index (str1..str16).
+func get_card_string(code: int, string_index: int) -> String:
+		if string_index < 0 or string_index > 15:
+				return ""
+		var row: Dictionary = get_card(code)
+		if row.is_empty():
+				return ""
+		return str(row.get("str%d" % (string_index + 1), ""))
+
+## Decodes one engine effect-description number into human text, the
+## EDOPro client's exact formula: `code = desc >> 20` and
+## `stringid = desc & 0xfffff`; code 0 = a SYSTEM string; otherwise the
+## str table of that card. `context_code` (optional) substitutes the
+## card name into [%ls] placeholders. Returns "" when nothing decodes.
+func decode_description(desc: int, context_code := 0) -> String:
+		var text := ""
+		var code := desc >> 20
+		var stringid := desc & 0xfffff
+		if code == 0:
+				text = get_sys_string(stringid)
+		else:
+				text = get_card_string(code, stringid)
+		if text.is_empty():
+				return ""
+		return substitute_description(text, context_code)
+
+
+## Fills the [%ls] / %s placeholders of a decoded prompt string: the
+## context card's name (when given), a value ("?" filler) otherwise.
+func substitute_description(text: String, context_code := 0) -> String:
+		if not text.contains("["):
+				return text
+		var name := ""
+		if context_code != 0:
+				name = str(get_card(context_code).get("name", ""))
+		if name.is_empty():
+				name = "a card"
+		return text.replace("[%ls]", name).replace("[%s]", name)
+
+
+## Loads the system-string table (classic `strings.conf`: lines of
+## `!system <index> <text>`; comments and other sections ignored).
+func _load_sys_strings() -> void:
+		_sys_strings.clear()
+		for candidate in [USER_STRINGS_CONF, RES_STRINGS_CONF]:
+				if not FileAccess.file_exists(candidate):
+						continue
+				var f := FileAccess.open(candidate, FileAccess.READ)
+				if f == null:
+						continue
+				while not f.eof_reached():
+						var line := f.get_line().strip_edges()
+						if not line.begins_with("!system"):
+								continue
+						var rest := line.substr(7).strip_edges()
+						var split := rest.find(" ")
+						if split <= 0:
+								continue
+						var index := rest.substr(0, split).to_int()
+						var value := rest.substr(split + 1).strip_edges()
+						if index > 0 and not value.is_empty():
+								_sys_strings[index] = value
+				f.close()
+				print("cdb: loaded %d system strings from %s" % [_sys_strings.size(), candidate])
+				return
+		push_warning("cdb: no strings.conf found (prompt texts fall back to generic labels)")
 
 
 func get_card_data(card_id: int) -> Dictionary:
-        return get_card(card_id)
+		return get_card(card_id)
 
 
 ## True when the card exists in the loaded database.
 func has_card(card_id: int) -> bool:
-        return _card_cache.has(card_id)
+		return _card_cache.has(card_id)
 
 
 ## Any card code whose setcode list contains the given setcode
 ## (announce_card auto-answer needs a real, declarable card code).
 ## Returns 0 when nothing matches.
 func first_card_with_setcode(setcode: int) -> int:
-        var needle := "0x%x" % setcode
-        for card_id in _card_cache:
-                var row: Dictionary = _card_cache[card_id]
-                var raw := str(row.get("setcode", ""))
-                if raw.is_empty():
-                        continue
-                for token in raw.split(" ", false):
-                        var value := 0
-                        if token.begins_with("0x") or token.begins_with("0X"):
-                                value = token.substr(2).hex_to_int()
-                        else:
-                                value = token.to_int()
-                        if value == setcode or token.to_lower() == needle:
-                                return int(card_id)
-        return 0
+		var needle := "0x%x" % setcode
+		for card_id in _card_cache:
+				var row: Dictionary = _card_cache[card_id]
+				var raw := str(row.get("setcode", ""))
+				if raw.is_empty():
+						continue
+				for token in raw.split(" ", false):
+						var value := 0
+						if token.begins_with("0x") or token.begins_with("0X"):
+								value = token.substr(2).hex_to_int()
+						else:
+								value = token.to_int()
+						if value == setcode or token.to_lower() == needle:
+								return int(card_id)
+		return 0
 
 
 func get_cards(ids: Array[int]) -> Array[Dictionary]:
 
-        var cards: Array[Dictionary] = []
+		var cards: Array[Dictionary] = []
 
-        for id in ids:
-                cards.append(
-                        get_card(id)
-                )
+		for id in ids:
+				cards.append(
+						get_card(id)
+				)
 
-        return cards
+		return cards
 
 
 #
@@ -587,21 +672,21 @@ func get_cards(ids: Array[int]) -> Array[Dictionary]:
 
 
 func get_card_name(card_id: int) -> String:
-        if _name_cache.has(card_id):
-                return _name_cache[card_id]
+		if _name_cache.has(card_id):
+				return _name_cache[card_id]
 
-        var row := query_single(
-                "SELECT name FROM all_texts WHERE id=%d" % card_id
-        )
+		var row := query_single(
+				"SELECT name FROM all_texts WHERE id=%d" % card_id
+		)
 
-        var card_name := ""
+		var card_name := ""
 
-        if !row.is_empty():
-                card_name = row.name
+		if !row.is_empty():
+				card_name = row.name
 
-        _name_cache[card_id] = card_name
+		_name_cache[card_id] = card_name
 
-        return card_name
+		return card_name
 
 
 #
@@ -610,35 +695,35 @@ func get_card_name(card_id: int) -> String:
 
 
 func get_card_description(card_id: int) -> String:
-        if _desc_cache.has(card_id):
-                return _desc_cache[card_id]
+		if _desc_cache.has(card_id):
+				return _desc_cache[card_id]
 
-        var row := query_single(
-                "SELECT desc FROM all_texts WHERE id=%d" % card_id
-        )
+		var row := query_single(
+				"SELECT desc FROM all_texts WHERE id=%d" % card_id
+		)
 
-        var desc := ""
+		var desc := ""
 
-        if !row.is_empty():
-                desc = row.desc
+		if !row.is_empty():
+				desc = row.desc
 
-        _desc_cache[card_id] = desc
+		_desc_cache[card_id] = desc
 
-        return desc
+		return desc
 
 
 func get_all_card_ids() -> Array[int]:
 
-        var rows := query(
-        "SELECT id FROM all_datas ORDER BY id"
-        )
+		var rows := query(
+		"SELECT id FROM all_datas ORDER BY id"
+		)
 
-        var ids: Array[int] = []
+		var ids: Array[int] = []
 
-        for row in rows:
-                ids.append(row.id)
+		for row in rows:
+				ids.append(row.id)
 
-        return ids
+		return ids
 
 
 ## Parallel arrays of every cached card, ready for the gd_ocg
@@ -651,89 +736,89 @@ func get_all_card_ids() -> Array[int]:
 ## The duel never feeds the whole cdb into the engine - only what the
 ## decks can actually use (resource management rule).
 func get_ocg_feed_arrays_for(codes: Array[int]) -> Dictionary:
-        var wanted := {}
-        for code in codes:
-                if code != 0:
-                        wanted[code] = true
-        if not wanted.is_empty():
-                for row in query(
-                        "SELECT id, alias FROM all_datas WHERE id IN (%s)"
-                        % ",".join(_int_strings(wanted.keys()))
-                ):
-                        var alias := int(row.get("alias", 0))
-                        if alias != 0 and alias != int(row.get("id", 0)):
-                                wanted[alias] = true
-        # every token card (scripts create tokens that need their data)
-        for row in query(
-                "SELECT id FROM all_datas WHERE type & 0x4000"
-        ):
-                wanted[int(row.get("id", 0))] = true
-        var rows := query(
-                "SELECT id, alias, type, level, attribute, race, atk, def, setcode FROM all_datas WHERE id IN (%s)"
-                % ",".join(_int_strings(wanted.keys()))
-        ) if not wanted.is_empty() else []
-        var out := get_ocg_feed_arrays_from_rows(rows)
-        print("cdb: feeding %d cards to the duel engine (ydk + aliases + tokens)" % rows.size())
-        return out
+		var wanted := {}
+		for code in codes:
+				if code != 0:
+						wanted[code] = true
+		if not wanted.is_empty():
+				for row in query(
+						"SELECT id, alias FROM all_datas WHERE id IN (%s)"
+						% ",".join(_int_strings(wanted.keys()))
+				):
+						var alias := int(row.get("alias", 0))
+						if alias != 0 and alias != int(row.get("id", 0)):
+								wanted[alias] = true
+		# every token card (scripts create tokens that need their data)
+		for row in query(
+				"SELECT id FROM all_datas WHERE type & 0x4000"
+		):
+				wanted[int(row.get("id", 0))] = true
+		var rows := query(
+				"SELECT id, alias, type, level, attribute, race, atk, def, setcode FROM all_datas WHERE id IN (%s)"
+				% ",".join(_int_strings(wanted.keys()))
+		) if not wanted.is_empty() else []
+		var out := get_ocg_feed_arrays_from_rows(rows)
+		print("cdb: feeding %d cards to the duel engine (ydk + aliases + tokens)" % rows.size())
+		return out
 
 
 func _int_strings(values: Array) -> Array[String]:
-        var out: Array[String] = []
-        for v in values:
-                out.append(str(int(v)))
-        return out
+		var out: Array[String] = []
+		for v in values:
+				out.append(str(int(v)))
+		return out
 
 
 func get_ocg_feed_arrays_from_rows(rows: Array) -> Dictionary:
-        var codes := PackedInt32Array()
-        var aliases := PackedInt32Array()
-        var types := PackedInt32Array()
-        var levels := PackedInt32Array()
-        var attributes := PackedInt32Array()
-        var races := PackedInt64Array()
-        var attacks := PackedInt32Array()
-        var defenses := PackedInt32Array()
-        var setcodes := PackedStringArray()
-        for row in rows:
-                codes.append(int(row.get("id", 0)))
-                aliases.append(int(row.get("alias", 0)))
-                types.append(int(row.get("type", 0)))
-                levels.append(int(row.get("level", 0)))
-                attributes.append(int(row.get("attribute", 0)))
-                races.append(int(row.get("race", 0)))
-                attacks.append(int(row.get("atk", 0)))
-                defenses.append(int(row.get("def", 0)))
-                setcodes.append(str(row.get("setcode", "")))
-        return {
-                "codes": codes, "aliases": aliases, "types": types,
-                "levels": levels, "attributes": attributes, "races": races,
-                "attacks": attacks, "defenses": defenses, "setcodes": setcodes,
-        }
+		var codes := PackedInt32Array()
+		var aliases := PackedInt32Array()
+		var types := PackedInt32Array()
+		var levels := PackedInt32Array()
+		var attributes := PackedInt32Array()
+		var races := PackedInt64Array()
+		var attacks := PackedInt32Array()
+		var defenses := PackedInt32Array()
+		var setcodes := PackedStringArray()
+		for row in rows:
+				codes.append(int(row.get("id", 0)))
+				aliases.append(int(row.get("alias", 0)))
+				types.append(int(row.get("type", 0)))
+				levels.append(int(row.get("level", 0)))
+				attributes.append(int(row.get("attribute", 0)))
+				races.append(int(row.get("race", 0)))
+				attacks.append(int(row.get("atk", 0)))
+				defenses.append(int(row.get("def", 0)))
+				setcodes.append(str(row.get("setcode", "")))
+		return {
+				"codes": codes, "aliases": aliases, "types": types,
+				"levels": levels, "attributes": attributes, "races": races,
+				"attacks": attacks, "defenses": defenses, "setcodes": setcodes,
+		}
 
 
 func get_ocg_feed_arrays() -> Dictionary:
-        var codes := PackedInt32Array()
-        var aliases := PackedInt32Array()
-        var types := PackedInt32Array()
-        var levels := PackedInt32Array()
-        var attributes := PackedInt32Array()
-        var races := PackedInt64Array()
-        var attacks := PackedInt32Array()
-        var defenses := PackedInt32Array()
-        var setcodes := PackedStringArray()
-        for card_id in _card_cache:
-                var row: Dictionary = _card_cache[card_id]
-                codes.append(int(row.get("id", card_id)))
-                aliases.append(int(row.get("alias", 0)))
-                types.append(int(row.get("type", 0)))
-                levels.append(int(row.get("level", 0)))
-                attributes.append(int(row.get("attribute", 0)))
-                races.append(int(row.get("race", 0)))
-                attacks.append(int(row.get("atk", 0)))
-                defenses.append(int(row.get("def", 0)))
-                setcodes.append(str(row.get("setcode", "")))
-        return {
-                "codes": codes, "aliases": aliases, "types": types,
-                "levels": levels, "attributes": attributes, "races": races,
-                "attacks": attacks, "defenses": defenses, "setcodes": setcodes,
-        }
+		var codes := PackedInt32Array()
+		var aliases := PackedInt32Array()
+		var types := PackedInt32Array()
+		var levels := PackedInt32Array()
+		var attributes := PackedInt32Array()
+		var races := PackedInt64Array()
+		var attacks := PackedInt32Array()
+		var defenses := PackedInt32Array()
+		var setcodes := PackedStringArray()
+		for card_id in _card_cache:
+				var row: Dictionary = _card_cache[card_id]
+				codes.append(int(row.get("id", card_id)))
+				aliases.append(int(row.get("alias", 0)))
+				types.append(int(row.get("type", 0)))
+				levels.append(int(row.get("level", 0)))
+				attributes.append(int(row.get("attribute", 0)))
+				races.append(int(row.get("race", 0)))
+				attacks.append(int(row.get("atk", 0)))
+				defenses.append(int(row.get("def", 0)))
+				setcodes.append(str(row.get("setcode", "")))
+		return {
+				"codes": codes, "aliases": aliases, "types": types,
+				"levels": levels, "attributes": attributes, "races": races,
+				"attacks": attacks, "defenses": defenses, "setcodes": setcodes,
+		}

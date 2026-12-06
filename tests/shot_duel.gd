@@ -78,11 +78,11 @@ func _run_shots() -> void:
 		{"code": 70781052, "con": 1, "loc": 0x10, "seq": 0},
 		{"code": 74677422, "con": 1, "loc": 0x10, "seq": 1},
 	]
-	scene.response_popup.open_chains(chains, false, {0: "Your", 1: "Opponent's"})
+	scene.popup.open_chains(chains, false, {0: "Your", 1: "Opponent's"})
 	await get_tree().process_frame
 	await get_tree().process_frame
 	await _shot("03_response_popup")
-	scene.response_popup._close()
+	scene.popup._close()
 	# 4. zone selection (mzone pick)
 	view.set_zone_selection(0, 1, 0)
 	await get_tree().process_frame

@@ -106,11 +106,18 @@ func _load_image(id: int) -> void:
                 return
         
         var pics := get_pics_path()
-        var path := "%s/%d.jpg" % [pics, id]
+        var path := _art_path_for(pics, id)
+        # ROUND 32: alternate-artwork / renumbered cards - the pics folder
+        # may carry the art under the card's cdb ALIAS passcode (the
+        # engine loads the ALIAS's script for within-±10 aliases; the art
+        # follows the same convention). Fall back to it before giving
+        # up (cover).
         if not FileAccess.file_exists(path):
-                var alt := "%s/%d.png" % [pics, id]
-                if FileAccess.file_exists(alt):
-                        path = alt
+                var alias := _alias_for(id)
+                if alias != 0 and alias != id:
+                        var alias_path := _art_path_for(pics, alias)
+                        if FileAccess.file_exists(alias_path):
+                                path = alias_path
         var tex: Texture2D = DEFAULT_TEXTURE
         var small: Texture2D = DEFAULT_TEXTURE
         
@@ -130,6 +137,22 @@ func _load_image(id: int) -> void:
                         push_warning("Failed to load image: %s" % path)
                         
         call_deferred("_apply_loaded_texture", id, tex, small)
+
+## The card's art file (jpg or png) inside the given pics folder.
+func _art_path_for(pics: String, id: int) -> String:
+        var path := "%s/%d.jpg" % [pics, id]
+        if not FileAccess.file_exists(path):
+                var alt := "%s/%d.png" % [pics, id]
+                if FileAccess.file_exists(alt):
+                        return alt
+        return path
+
+
+## The cdb alias passcode for a card (0 when none) - in-memory cache
+## read, safe from the loader thread (pure Dictionary lookup).
+func _alias_for(id: int) -> int:
+        var data: Dictionary = CardDatabase.get_card(id)
+        return int(data.get("alias", 0))
 
 func _apply_loaded_texture(id: int, texture: Texture2D, small: Texture2D) -> void:
         if not _cache.has(id) or texture != DEFAULT_TEXTURE:
@@ -171,6 +194,50 @@ func get_texture_small(id: int) -> Texture2D:
                 return _small_cache[id]
         request_preload(id)
         return DEFAULT_TEXTURE
+
+## ROUND 44 - SYNCHRONOUS small-texture fetch (main thread only): answers
+## from the cache, or loads the art file NOW on the calling thread so a
+## card mesh / popup thumbnail enters the scene with its art ALREADY
+## applied (the user's rule: "first load the texture first (or cover
+## texture if failed to load related card texture) before apply card
+## transitions and entering the scene"). A missing file / failed decode
+## returns the cover fallback (and still queues the async path so the
+## loader stays honest). Paced duel events call this for the ONE card
+## they are about to animate - a few ms, no frame stall.
+func get_texture_small_blocking(id: int) -> Texture2D:
+        if id == 0:
+                return DEFAULT_TEXTURE
+        if _small_cache.has(id):
+                _small_order.erase(id)
+                _small_order.append(id)
+                return _small_cache[id]
+        var pics := get_pics_path()
+        var path := _art_path_for(pics, id)
+        # the ALIAS passcode fallback (same convention as the thread path)
+        if not FileAccess.file_exists(path):
+                var alias := _alias_for(id)
+                if alias != 0 and alias != id:
+                        var alias_path := _art_path_for(pics, alias)
+                        if FileAccess.file_exists(alias_path):
+                                path = alias_path
+        if not FileAccess.file_exists(path):
+                request_preload(id)
+                return DEFAULT_TEXTURE
+        var image := Image.new()
+        if image.load(path) != OK:
+                return DEFAULT_TEXTURE
+        image.generate_mipmaps()
+        var small_image := image.duplicate()
+        small_image.resize(SMALL_W, SMALL_H, Image.INTERPOLATE_LANCZOS)
+        var small := ImageTexture.create_from_image(small_image)
+        # register in the small cache with LRU trimming (the full cache
+        # stays with the async path - the duel only needs the 3D sizes)
+        _small_cache[id] = small
+        _small_order.append(id)
+        while _small_order.size() > SMALL_CACHE_SIZE:
+                var old: int = _small_order.pop_front()
+                _small_cache.erase(old)
+        return small
 
 ## True once the small (3D) texture is loaded (not the cover fallback).
 func has_small(id: int) -> bool:

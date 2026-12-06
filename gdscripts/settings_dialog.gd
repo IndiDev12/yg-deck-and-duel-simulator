@@ -2,6 +2,13 @@
 # In-scene themed modal settings dialog, opened from the "Settings" button
 # in the deck status bar.
 #
+# ROUND 41 (settings split): the dialog works WITHOUT an editor root too -
+# the HOME MENU's Settings button opens it with a null editor: the
+# editor-only sections (search box mode / splitters / UI sizes) skip
+# themselves and a MAIN MENU music section joins the general ones.
+# The duel-only options live in the duel scene's own panel
+# (duel_settings_panel.gd) instead.
+#
 # Deliberately NOT a Window: Godot 4.6 window frames do not reliably pick
 # up runtime theme changes - the scene root's theme reaches the CONTENT
 # controls but the window frame keeps Godot's default gray palette, which
@@ -12,18 +19,19 @@
 # Sections:
 #   - Theme selection (applied instantly through ThemeManager)
 #   - Wallpaper selection + dim (WallpaperManager)
-#   - Audio: background music + interface sfx (AudioManager)
-#   - Search box mode: docked panel or detached popup window
-#   - Lock / unlock the sliding splitters between the panels
+#   - Audio: background music + interface sfx (AudioManager) + the
+#     main menu's own track (editor-less mode)
+#   - Search box mode: docked panel or detached popup window (editor)
+#   - Lock / unlock the sliding splitters between the panels (editor)
 #   - UI sizes: preview text size, preview icons / numbers scale,
-#     card thumbnail scale
+#     card thumbnail scale (editor)
 #
 # Every change applies immediately and persists through AppSettings.
 extends Control
 
 signal closed
 
-var editor  # DeckEditor root (untyped: dynamic access to its settings API)
+var editor  # DeckEditor root (null = general-only mode; untyped on purpose)
 
 # stored controls so refresh_state() can re-sync the widgets with the
 # current state every time the dialog opens
@@ -31,6 +39,7 @@ var _theme_option: OptionButton
 var _wallpaper_option: OptionButton
 var _wallpaper_dim: HSlider
 var _music_track_option: OptionButton
+var _menu_track_option: OptionButton
 var _music_enabled: CheckBox
 var _music_volume: HSlider
 var _sfx_enabled: CheckBox
@@ -83,7 +92,7 @@ func _ready() -> void:
         # title row
         var title_row := HBoxContainer.new()
         var title := Label.new()
-        title.text = "Settings"
+        title.text = "Settings" if editor != null else "General Settings"
         title.add_theme_font_size_override("font_size", 19)
         title_row.add_child(title)
         var spacer := Control.new()
@@ -118,9 +127,12 @@ func _ready() -> void:
         _build_theme_section(sections)
         _build_wallpaper_section(sections)
         _build_audio_section(sections)
-        _build_search_box_section(sections)
-        _build_splitter_section(sections)
-        _build_size_section(sections)
+        if editor != null:
+                _build_search_box_section(sections)
+                _build_splitter_section(sections)
+                _build_size_section(sections)
+        else:
+                _build_menu_music_section(sections)
 
         refresh_state()
 
@@ -212,6 +224,11 @@ func refresh_state() -> void:
                         if _music_track_option.get_item_text(i) == AudioManager.current_music_track():
                                 _music_track_option.select(i)
                                 break
+        if _menu_track_option != null:
+                for i in _menu_track_option.item_count:
+                        if _menu_track_option.get_item_text(i) == AudioManager.current_context_track("main_menu"):
+                                _menu_track_option.select(i)
+                                break
         if _music_enabled != null:
                 _music_enabled.set_pressed_no_signal(AudioManager.music_enabled())
         if _music_volume != null:
@@ -261,6 +278,11 @@ func _rebuild_music_options() -> void:
                 return
         AudioManager.rescan_music()
         AudioManager.rescan_sfx()
+        if _menu_track_option != null:
+                AudioManager.rescan_context_audio()
+                _menu_track_option.clear()
+                for track in AudioManager.get_context_tracks("main_menu"):
+                        _menu_track_option.add_item(track)
         _music_track_option.clear()
         for track in AudioManager.get_music_tracks():
                 _music_track_option.add_item(track)
@@ -306,7 +328,7 @@ func _build_wallpaper_section(box: VBoxContainer) -> void:
         )
 
         var hint := Label.new()
-        hint.text = "Registries: drop new themes into assets/themes/ (or user://themes/),\nwallpapers (wallpaper.tscn scene, or a wallpaper.cfg guide) into\nassets/wallpapers/ or user://wallpapers/, music / sfx files into\nassets/audio/ - reopening this dialog picks them up automatically."
+        hint.text = "Registries: drop new themes into assets/themes/ (or user://themes/),\nwallpapers (wallpaper.tscn scene, or a wallpaper.cfg guide) into\nassets/wallpapers/ or user://wallpapers/, music / sfx files into\nassets/audio/, menu music into assets/audio/menu_music/ - reopening\nthis dialog picks them up automatically."
         hint.add_theme_font_size_override("font_size", 12)
         _hint_label = hint
         _apply_hint_colors()
@@ -352,6 +374,21 @@ func _build_audio_section(box: VBoxContainer) -> void:
                 func(value: float):
                         AudioManager.set_sfx_volume(value / 100.0)
         )
+
+
+## ROUND 41 (settings split): the main menu's own track (editor-less
+## mode) - files dropped into assets/audio/menu_music/ become tracks.
+func _build_menu_music_section(box: VBoxContainer) -> void:
+        _add_section_title(box, "Main menu")
+        _menu_track_option = OptionButton.new()
+        for track in AudioManager.get_context_tracks("main_menu"):
+                _menu_track_option.add_item(track)
+        _menu_track_option.tooltip_text = "The menu's music - drop .ogg/.mp3/.wav files into assets/audio/menu_music/ to add more (the duel carries its own music in the duel settings)"
+        _menu_track_option.item_selected.connect(func(index: int):
+                AudioManager.set_context_track("main_menu", _menu_track_option.get_item_text(index))
+        )
+        var row := _add_row(box, "Menu music")
+        row.add_child(_menu_track_option)
 
 
 func _build_search_box_section(box: VBoxContainer) -> void:

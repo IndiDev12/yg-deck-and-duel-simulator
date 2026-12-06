@@ -182,8 +182,13 @@ Control by WallpaperManager.
 - `gdscripts/duel/duel_vfx_player.gd` / `duel_reveal_overlay.gd` -
   VFX registry + center reveal overlay
 - `gdscripts/duel/video_cutscenes.gd` - videos/ scanning + playback
-- `gdscripts/duel/duel_contextual_menu.gd` / `duel_prompt_panel.gd` -
-  pile context menu (View / Shuffle) + the top prompt bar
+- `gdscripts/duel/duel_contextual_menu.gd` - the pile context menu
+  (View / Shuffle)
+- `gdscripts/duel/duel_popup.gd` +
+  `scenes/reusable_components/DuelPopup.tscn` - THE reusable duel
+  popup: every engine prompt UI (question modes + the card-list
+  modes) runs through it (ROUND 44 - replaced the old
+  duel_prompt_panel.gd + duel_response_popup.gd pair)
 - `gdscripts/duel/duel_session.gd` - config hand-off Home -> Duel
 - `rust-extension/` - the gd_ocg GDExtension crate + build scripts
   (see rust-extension/_.md); `bin/` - the compiled engine binary

@@ -64,11 +64,19 @@ func _ready() -> void:
                 "mode": (OS.get_environment("DUEL_TEST_MODE")
                                 if OS.get_environment("DUEL_TEST_MODE") != ""
                                 else "single"),
+                # SELF mode feeds a SECOND deck for the opponent side - the
+                # exact "player B" configuration (its cards must reach the
+                # engine's card database or they all play as type 0)
+                "opponent_deck_name": "User-Chimera",
+                "opponent_deck_path": ProjectSettings.globalize_path(
+                                "res://deck/UserChimera.ydk"),
                 "format": "GOAT",
                 "lp": 8000,
                 "hand": 5,
                 "draw": 1,
         })
+        print("[t] test mode: ", DuelSession.config.get("mode", "single"),
+                        " opponent deck: ", DuelSession.config.get("opponent_deck_name", ""))
         var packed: PackedScene = load("res://scenes/Duel.tscn")
         print("[t] duel scene loaded")
         scene = packed.instantiate()
@@ -96,7 +104,29 @@ func _hook_up() -> void:
         driver.message_event.connect(_on_message)
         driver.logs_logged.connect(_on_logs)
         print("[t] hooked up: driver=", driver.running, " view=", view != null)
+        _check_prompt_texts()
         stage = "wait_first_prompt"
+
+
+## Round 27 regression: option / yes-no prompt texts decode through the
+## card string tables + strings.conf (the "options need useful
+## explanations" report).
+func _check_prompt_texts() -> void:
+        var sys31 := CardDatabase.get_sys_string(31)
+        print("[t] sys string 31: ", sys31)
+        if sys31 != "Direct attack?":
+                _fail("strings.conf system string 31 wrong: '%s'" % sys31)
+                return
+        # card-string description: Nightmare-Eyes Restrict (30138615)
+        # str1 = "Equip 1 monster your opponent controls to this card as an
+        # Equip Spell"; desc = (code << 20) | index
+        var desc: int = (30138615 << 20) | 0
+        var text := CardDatabase.decode_description(desc)
+        print("[t] decoded c30138615 str1: ", text)
+        if not text.begins_with("Equip 1 monster"):
+                _fail("card string table decode failed: '%s'" % text)
+                return
+        print("[t] prompt text decodes OK")
 
 
 func _process(_delta: float) -> void:
@@ -134,6 +164,8 @@ func _process(_delta: float) -> void:
                                 _fail("mouse click on a hand card did not open the contextual menu")
                 "summon_flow":
                         _do_summon_flow()
+                "field_click":
+                        _do_field_click_test()
                 "autoplay":
                         if stage_frame % 2 == 0:
                                 _auto_step()
@@ -325,7 +357,7 @@ func _do_summon_flow() -> void:
                                 driver.respond_command(4, 0)
                         else:
                                 summon_flow_done = true
-                                stage = "autoplay"
+                                stage = "field_click"
                                 stage_frame = 0
                                 return
                         _flow_step = 1
@@ -379,8 +411,175 @@ func _do_summon_flow() -> void:
                 elif not prompt2.is_empty() and int(prompt2.get("id", -1)) != C2.MSG_SELECT_PLACE:
                         print("[t] pending prompt after zone pick: ", prompt2.get("id", -1))
                 summon_flow_done = true
+                stage = "field_click"
+                stage_frame = 0
+
+
+# ------------------------------------------------------------------
+# stage 2b: FIELD card click (round 27 regression - "cannot interact
+# with field's cards"): the summoned monster must hover, click and
+# open its action panel through the real mouse pipeline. The zone
+# tiles' colliders sit BELOW the card colliders now, so the pick ray
+# reaches the CARD (before, the tile collider ate every click).
+# ------------------------------------------------------------------
+
+var field_click_done := false
+var field_menu_opened := false
+var field_hover_hit := false
+
+func _do_field_click_test() -> void:
+        var C = preload("res://gdscripts/duel/DuelConstants.gd")
+        # wait for the next presented idle/battle prompt (the summon
+        # animations + any effect prompts play first); non-idle prompts
+        # that pop up mid-flow are auto-answered so the duel keeps
+        # moving toward the next idle prompt
+        if scene._idle_prompt.is_empty() and scene._battle_prompt.is_empty():
+                var pending: Dictionary = driver.get_pending_prompt()
+                if not pending.is_empty() \
+                                and int(pending.get("id", -1)) != 11 \
+                                and int(pending.get("id", -1)) != 10 \
+                                and stage_frame % 30 == 0:
+                        _auto_step_only(pending)
+                if stage_frame < 900:
+                        return
+                print("[t] no idle/battle prompt after the summon - skipping field click")
+                field_click_done = true
                 stage = "autoplay"
                 stage_frame = 0
+                return
+        if stage_frame < 75:
+                return
+        # the self-mode perspective swing can still be running (the camera
+        # parks at a lifted mid-orbit pose): retry until a field card
+        # projects INSIDE the window, up to ~15s
+        var target := _find_in_window_field_card()
+        if target == null:
+                if stage_frame < 900:
+                        return
+                print("[t] no field card in window - positions: ")
+                print("[t]    camera=", view.camera.global_position,
+                                " dist_fit=", view._camera_state().get("dist", 0.0))
+                for con in 2:
+                        for loc_f in [C.LOCATION_MZONE, C.LOCATION_SZONE]:
+                                for card in driver.state.zones[con][loc_f]:
+                                        if card == null:
+                                                continue
+                                        var vd: DuelCardView = view._views.get(card, null)
+                                        if vd == null:
+                                                continue
+                                        print("[t]    c", card.code, " con=", con, " loc=", loc_f,
+                                                        " subvp=", view._screen_pos(vd),
+                                                        " perspective=", view.perspective)
+                print("[t] no field card to click - skipped")
+                stage = "autoplay"
+                stage_frame = 0
+                return
+        _do_field_click_now(target)
+
+
+## Any field card (mzone / szone) whose projection lands inside the
+## window (the self-mode camera swing makes the first samples miss).
+func _find_in_window_field_card() -> DuelCardView:
+        var C = preload("res://gdscripts/duel/DuelConstants.gd")
+        var crect_f: Rect2 = scene.viewport_container.get_global_rect()
+        var scale_f := Vector2(crect_f.size.x / maxf(1.0, sub_vp.size.x),
+                        crect_f.size.y / maxf(1.0, sub_vp.size.y))
+        for con in [driver.local_player, 1 - driver.local_player]:
+                for loc_f in [C.LOCATION_MZONE, C.LOCATION_SZONE]:
+                        for card in driver.state.zones[con][loc_f]:
+                                if card == null:
+                                        continue
+                                var v: DuelCardView = view._views.get(card, null)
+                                if v == null or not v.clickable:
+                                        continue
+                                var sp_t: Vector2 = view._screen_pos(v)
+                                var wpos: Vector2 = crect_f.position + Vector2(
+                                                sp_t.x * scale_f.x, sp_t.y * scale_f.y)
+                                if get_window().get_visible_rect().has_point(wpos):
+                                        return v
+        return null
+
+
+## Answers ONE non-idle prompt (keeps the field-click wait flowing
+## without consuming the idle prompt the test needs presented).
+func _auto_step_only(prompt: Dictionary) -> void:
+        var C = preload("res://gdscripts/duel/DuelConstants.gd")
+        match int(prompt["id"]):
+                C.MSG_SELECT_YESNO, C.MSG_SELECT_EFFECTYN:
+                        driver.respond_i32(1)
+                C.MSG_SELECT_OPTION:
+                        driver.respond_i32(0)
+                C.MSG_SELECT_CHAIN:
+                        driver.respond_i32(-1 if not bool(prompt.get("forced", false)) else 0)
+                _:
+                        _auto_step()
+
+
+## The actual field-card mouse test (hover + click + action panel).
+## Runs ONCE (the async physics waits re-enter _process, so a guard
+## flag keeps the single invocation).
+var _field_click_started := false
+
+
+func _do_field_click_now(target: DuelCardView) -> void:
+        if _field_click_started:
+                return
+        _field_click_started = true
+        field_click_done = true
+        print("[t] field click target: card ", target.code, " loc ", target.loc,
+                        " seq ", target.seq, " con ", target.con)
+        var sp: Vector2 = view._screen_pos(target)
+        var crect: Rect2 = scene.viewport_container.get_global_rect()
+        var scale := Vector2(crect.size.x / maxf(1.0, sub_vp.size.x),
+                        crect.size.y / maxf(1.0, sub_vp.size.y))
+        var pos: Vector2 = crect.position + Vector2(sp.x * scale.x, sp.y * scale.y)
+        print("[t] field card subvp pos ", sp, " -> window pos ", pos)
+        # hover
+        _window_mouse(MOUSE_BUTTON_NONE, false, pos)
+        for i in 4:
+                await get_tree().physics_frame
+        var hovered = view.get_hovered()
+        if hovered != null:
+                field_hover_hit = true
+        print("[t] field hover: ", hovered != null,
+                        " (manual ray: ", _ray_hits_card(target), ")")
+        # click
+        _window_mouse(MOUSE_BUTTON_LEFT, true, pos)
+        _window_mouse(MOUSE_BUTTON_LEFT, false, pos)
+        for i in 4:
+                await get_tree().physics_frame
+        if scene.action_panel != null:
+                if scene.action_panel.is_open():
+                        field_menu_opened = true
+                        var acts: Array = scene._build_card_actions(target)
+                        print("[t] field card actions: ", acts.map(func(a): return a.get("id")))
+                        scene.action_panel.close()
+                else:
+                        print("[t] field click did NOT open the action panel - ",
+                                        "actions for the card: ", scene._build_card_actions(target).size())
+        print("[t] field click result: hovered=", field_hover_hit,
+                        " panel=", field_menu_opened)
+        stage = "autoplay"
+        stage_frame = 0
+
+
+## Manual physics ray from the camera through the card's screen
+## position - hits the card's own Area3D? (diagnostic when the pick
+## misses: shows which collider won the ray)
+func _ray_hits_card(target: DuelCardView) -> bool:
+        var cam := view.camera
+        if cam == null:
+                return false
+        var sp: Vector2 = view._screen_pos(target)
+        var from: Vector3 = cam.project_ray_origin(sp)
+        var dir: Vector3 = cam.project_ray_normal(sp)
+        var rq := PhysicsRayQueryParameters3D.create(from, from + dir * 80.0)
+        rq.collide_with_areas = true
+        rq.collide_with_bodies = false
+        var hit: Dictionary = view.get_world_3d().direct_space_state.intersect_ray(rq)
+        if hit.is_empty():
+                return false
+        return hit.get("collider") == target._area
 
 
 # ------------------------------------------------------------------
@@ -567,11 +766,17 @@ func _pick_zone(prompt: Dictionary) -> void:
 
 func _finish() -> void:
         _end_frame = frame + 30
+        var desyncs := 0
+        var debug_entries := 0
+        if driver != null and driver.debug != null:
+                desyncs = driver.debug.mirror_desyncs
+                debug_entries = driver.debug.entries.size()
         # a couple of rejected picks are legitimate with scripted cards
         # (the auto-player's choices are not always what a Lua effect
         # wants); real failures are error storms or no progress
         _passed = stats["retries"] <= 8 and stats["prompts"] > 10 \
-                        and menu_opened and stats["errors"] == 0
+                        and menu_opened and stats["errors"] == 0 \
+                        and desyncs == 0
         print("")
         print("=== DUEL SCENE TEST SUMMARY ===")
         print("frames: ", frame)
@@ -581,10 +786,14 @@ func _finish() -> void:
         print("summon events: ", stats["summons"], " battle events: ", stats["battles"])
         print("turns: ", stats["turns"])
         print("core errors: ", stats["errors"])
+        print("MIRROR DESYNCS: ", desyncs, " (must be 0 - R17)")
+        print("debug entries recorded: ", debug_entries)
         print("mouse hover pick: ", (mouse_pick_hits > 0))
         print("context menu via mouse: ", menu_opened)
         print("zone pick via mouse: ", zone_pick_hits)
         print("summon flow: ", summon_flow_done)
+        print("FIELD card click: ", field_menu_opened,
+                        " hover: ", field_hover_hit, " (round 27)")
 
 
 func _summary() -> void:

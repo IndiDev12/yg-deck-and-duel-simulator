@@ -46,18 +46,32 @@ func _process(_delta: float) -> void:
                         # the live popup (this deck never offers activatable
                         # chains, so the live case is the Pass-only popup -
                         # the thumbnail case is verified synthetically)
+                        #
+                        # ROUND 30: an EMPTY chain list never opens the popup
+                        # anymore - the scene auto-passes it ("no responses -
+                        # passing"). Reaching the first IDLE prompt proves
+                        # the opening chain windows were auto-passed with
+                        # the popup staying closed; only a NON-empty chain
+                        # list still presents (checked live when it happens,
+                        # synthetically otherwise).
                         if frame % 20 == 0 and scene.driver != null:
                                 var pend: Dictionary = scene.driver.get_pending_prompt()
                                 if not pend.is_empty():
-                                        if int(pend.get("id", -1)) == C.MSG_SELECT_CHAIN:
-                                                if scene.response_popup.is_open():
-                                                        stage = "check"
+                                        var pid := int(pend.get("id", -1))
+                                        if pid == C.MSG_SELECT_CHAIN \
+                                                        and not (pend.get("chains", []) as Array).is_empty() \
+                                                        and scene.popup.is_open():
+                                                stage = "check"
+                                        elif pid == C.MSG_SELECT_IDLECMD:
+                                                _eq("live: empty chain prompts auto-passed (popup closed)",
+                                                                scene.popup.is_open(), false)
+                                                stage = "synthetic"
                                         else:
                                                 scene.driver.respond_i32(-1)
                         elif frame > 16000:
                                 _fail("no chain prompt ever arrived")
                 "check":
-                        var popup: DuelResponsePopup = scene.response_popup
+                        var popup: DuelPopup = scene.popup
                         var pane: Control = scene.viewport_pane
                         var rect: Rect2 = popup.get_global_rect()
                         var pane_rect: Rect2 = pane.get_global_rect()
@@ -74,9 +88,8 @@ func _process(_delta: float) -> void:
                                                 h_scroll.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, true)
                         var prompt: Dictionary = scene.driver.get_pending_prompt()
                         var chains: Array = prompt.get("chains", [])
-                        var entries := popup.find_children("*", "Button", true, false)
-                        _eq("Pass + one card button per chain (%d)" % entries.size(),
-                                        entries.size(), 1 + chains.size())
+                        _eq("one thumbnail entry per chain", popup._list.get_children().size(),
+                                        chains.size())
                         var badges := popup.find_children("*", "Label", true, false)
                         _eq("location badges present", badges.size() >= 1, true)
                         _eq("prompt still MSG_SELECT_CHAIN",
@@ -95,7 +108,7 @@ func _process(_delta: float) -> void:
                                 var pend2: Dictionary = scene.driver.get_pending_prompt()
                                 if not pend2.is_empty() and int(pend2.get("id", -1)) != C.MSG_SELECT_CHAIN:
                                         _eq("popup closed after Pass",
-                                                        scene.response_popup.is_open(), false)
+                                                        scene.popup.is_open(), false)
                                         stage = "synthetic"
                         elif frame > 12000:
                                 _finish()
@@ -103,12 +116,18 @@ func _process(_delta: float) -> void:
                         # this deck never offers activatable chains (no quick
                         # effects) - verify the THUMBNAIL ROW, the location
                         # badges and the horizontal expansion / boundary
-                        # scroll with synthesized entries
-                        stage = "done"
-                        _run_synthetic()
+                        # scroll with synthesized entries, THEN the R28
+                        # select-popup section - one strictly sequential
+                        # coroutine (the stage must not re-enter _process
+                        # while the awaits run)
+                        stage = "busy"
+                        await _run_synthetic()
+                        await _run_select_synthetic()
+                        await _run_round29_synthetic()
+                        _finish()
 
 func _run_synthetic() -> void:
-        var popup: DuelResponsePopup = scene.response_popup
+        var popup: DuelPopup = scene.popup
         var pane: Control = scene.viewport_pane
         var fake: Array = [
                 {"code": 1264319, "con": 0, "loc": C.LOCATION_HAND, "seq": 0},
@@ -118,13 +137,13 @@ func _run_synthetic() -> void:
         popup.open_chains(fake, false, {0: "Your", 1: "Opponent's"})
         await get_tree().process_frame
         await get_tree().process_frame
-        var entries := popup.find_children("*", "Button", true, false)
-        _eq("synthetic: cards + pass", entries.size(), 4)
+        var entries := popup._list.get_children()
+        _eq("synthetic: one entry per card", entries.size(), 3)
         var badge_texts: Array = []
-        for entry in popup._row.get_children():
+        for entry in popup._list.get_children():
                 for lab in (entry as Control).find_children("*", "Label", true, false):
                         badge_texts.append((lab as Label).text)
-        _eq("synthetic: badge count", badge_texts.size(), 3)
+        _eq("synthetic: badge count (badge + pick mark per entry)", badge_texts.size(), 6)
         _eq("synthetic: hand badge", "Your Hand" in badge_texts, true)
         _eq("synthetic: spell badge", "Your Spell/Trap zone" in badge_texts, true)
         _eq("synthetic: monster badge", "Opponent's Monster zone" in badge_texts, true)
@@ -159,6 +178,130 @@ func _run_synthetic() -> void:
                 _eq("synthetic: scroll container exists", false, true)
         _eq("synthetic: forced note shown",
                         not popup.find_children("*", "Label", true, false).is_empty(), true)
+        popup._close()
+        # falls through to the "select" stage (round 28 popup checks)
+
+
+## Round 28: the SELECT_CARD thumbnail popup - pile cards (grave / deck /
+## extra / banished) become selectable through the popup itself.
+func _run_select_synthetic() -> void:
+        var popup: DuelPopup = scene.popup
+        var pane: Control = scene.viewport_pane
+        var pane_rect: Rect2 = pane.get_global_rect()
+        var cards: Array = [
+                {"code": 1264319, "con": 0, "loc": C.LOCATION_HAND, "seq": 0},
+                {"code": 40597694, "con": 0, "loc": C.LOCATION_GRAVE, "seq": 0},
+                {"code": 76908448, "con": 1, "loc": C.LOCATION_GRAVE, "seq": 1},
+                {"code": 33396948, "con": 0, "loc": C.LOCATION_DECK, "seq": 12},
+                {"code": 8124921, "con": 0, "loc": C.LOCATION_REMOVED, "seq": 0},
+        ]
+        popup.open_select(cards, 2, 2, false, {0: "Your", 1: "Opponent's"},
+                        "Select cards to send",
+                        Vector2(pane_rect.size.x * 0.5, pane_rect.size.y * 0.45),
+                        Rect2(pane_rect.size.x * 0.18, pane_rect.size.y * 0.76,
+                                        pane_rect.size.x * 0.64, pane_rect.size.y * 0.24),
+                        "synthetic")
+        await get_tree().process_frame
+        await get_tree().process_frame
+        _eq("select: entries built", popup._row.get_children().size(), 5)
+        var badges: Array = []
+        for entry in popup._row.get_children():
+                for lab in (entry as Control).find_children("*", "Label", true, false):
+                        badges.append((lab as Label).text)
+        _eq("select: grave badge present", "Your Graveyard" in badges, true)
+        _eq("select: opponent grave badge present", "Opponent's Graveyard" in badges, true)
+        _eq("select: deck badge present", "Your Deck" in badges, true)
+        _eq("select: banished badge present", "Your Banished" in badges, true)
+        var rect: Rect2 = popup.get_global_rect()
+        _eq("select: inside pane", pane_rect.grow(-8.0).encloses(rect), true)
+        var band := Rect2(pane_rect.position.x + pane_rect.size.x * 0.18,
+                        pane_rect.position.y + pane_rect.size.y * 0.76,
+                        pane_rect.size.x * 0.64, pane_rect.size.y * 0.24)
+        _eq("select: never covers the acting hand", rect.intersects(band), false)
+        # toggle two entries via the popup's own toggle API, confirm enabled
+        popup.set_entry_selected(1, true)
+        _eq("select: forced selection counted", popup.selected_indices(), [1])
+        popup.set_entry_selected(2, true)
+        _eq("select: forced selections counted", popup.selected_indices(), [1, 2])
+        var confirmed: Array = []
+        popup.selection_confirmed.connect(func() -> void: confirmed.append(popup.selected_indices()))
+        # auto-confirm fires at exact fill (2 of 2): simulate the press
+        for b in popup.find_children("*", "Button", true, false):
+                if (b as Button).text == "Confirm":
+                        (b as Button).pressed.emit()
+                        break
+        _eq("select: confirm sent the pick set", confirmed.size(), 1)
+        _eq("select: popup closed after confirm", popup.is_open(), false)
+        popup._close()
+        # round 28 stage done - the ROUND 29 section follows (one chain)
+
+
+## Round 29: forced chains hide Pass (the core rejects -1 while forced
+## - the battle-resolve "not a valid choice" loop), card-state badges
+## render on thumbnails, and the pile ACTIVATE-PICK mode answers the
+## live prompt with the picked chain entry.
+func _run_round29_synthetic() -> void:
+        var popup: DuelPopup = scene.popup
+        var cards: Array = [
+                {"code": 1264319, "con": 0, "loc": C.LOCATION_HAND, "seq": 0},
+                {"code": 40597694, "con": 0, "loc": C.LOCATION_SZONE, "seq": 2},
+        ]
+        # forced chain: Pass disappears, note explains it
+        popup.open_chains(cards, true, {0: "Your", 1: "Their"}, "Forced!")
+        await get_tree().process_frame
+        await get_tree().process_frame
+        _eq("r29: forced chain hides Pass", popup._pass_button.visible, false)
+        var note_text := ""
+        for lab in popup.find_children("*", "Label", true, false):
+                if (lab as Label).text.contains("forced"):
+                        note_text = (lab as Label).text
+        _eq("r29: forced note explains the pick", 
+                        note_text.contains("pick"), true)
+        popup._close()
+        # non-forced chain keeps Pass
+        popup.open_chains(cards, false, {0: "Your", 1: "Their"})
+        await get_tree().process_frame
+        await get_tree().process_frame
+        _eq("r29: free chain shows Pass", popup._pass_button.visible, true)
+        popup._close()
+        # card-state badge: a negated card renders the overlay icon
+        var stated: Array = [
+                {"code": 1264319, "con": 0, "loc": C.LOCATION_SZONE, "seq": 2,
+                                "status": C.STATUS_DISABLED},
+                {"code": 40597694, "con": 0, "loc": C.LOCATION_SZONE, "seq": 3},
+        ]
+        popup.open_chains(stated, false, {0: "Your", 1: "Their"})
+        await get_tree().process_frame
+        await get_tree().process_frame
+        var icon_count := 0
+        for entry in popup._list.get_children():
+                for tex in (entry as Control).find_children("*", "TextureRect", true, false):
+                        if tex.has_meta("code"):
+                                continue
+                        icon_count += 1
+        _eq("r29: negated state badge on one entry only", icon_count, 1)
+        popup._close()
+        # ROUND 34 activate-pick: ONE pick IS the confirmation, and the
+        # answer carries the entry's CHAIN INDEX (the row-local index
+        # answered the WRONG chain entry whenever the pile's cards were
+        # not the head of the chains list - grave / deck / extra piles
+        # never are)
+        var entries: Array = [
+                {"code": 1264319, "con": 0, "loc": C.LOCATION_GRAVE, "seq": 0, "chain_index": 0},
+                {"code": 40597694, "con": 0, "loc": C.LOCATION_GRAVE, "seq": 1, "chain_index": 3},
+        ]
+        var activated: Array = []
+        popup.activation_confirmed.connect(func(idx: int) -> void: activated.append(idx))
+        popup.open_activation_pick(entries, "Activate from your graveyard")
+        await get_tree().process_frame
+        await get_tree().process_frame
+        _eq("r34: activate entries built", popup._row.get_children().size(), 2)
+        # ONE pick auto-confirms with the entry's CHAIN index (3), and
+        # the popup closes immediately - no Confirm round-trip
+        popup._toggle(1)
+        _eq("r34: activate pick recorded", popup.activated_index(), 1)
+        _eq("r34: one pick auto-confirms the CHAIN index", activated, [3])
+        _eq("r34: popup closed after the pick", popup.is_open(), false)
         popup._close()
         _finish()
 

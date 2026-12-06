@@ -14,7 +14,15 @@
 #     monster column (registered under both sides' mirrored slots), no
 #     dedicated pendulum tiles
 #   - the phase console (6 real 3D billboard buttons) and the centered
-#     always-on-top pile counters exist in every format
+#     pile counters exist in every format (the counters are DEPTH-TESTED:
+#     they float above the tallest pile so the stack never occludes
+#     the count, while standing hand cards occlude them like physical
+#     objects)
+#
+# The z / x checks are RELATION-based (the corner piles sit BEHIND the
+# spell row, the graveyard in front of the deck, ... - derived from the
+# live row constants) instead of frozen absolute coordinates: the mat
+# spacing evolved across rounds and absolute expectations rot.
 extends Node
 
 const DECK := "res://deck/Gem-knight.ydk"
@@ -85,25 +93,51 @@ func _boot_and_check(fmt: String) -> void:
                 _tile(view, fmt, "banished", p, C.LOCATION_REMOVED, 0, true)
                 _tile(view, fmt, "pendulum-left", p, C.LOCATION_SZONE, 6, pendulum)
                 _tile(view, fmt, "pendulum-right", p, C.LOCATION_SZONE, 7, pendulum)
-                # the BACK corner piles sit BEHIND the spell row (|z| >
-                # ROW_SZONE + half a zone), the graveyard IN FRONT of the
-                # deck, the banished pile in front of the graveyard
-                _z(fmt, "deck behind row", view, p, C.LOCATION_DECK, 3.20)
-                _z(fmt, "extra behind row", view, p, C.LOCATION_EXTRA, 3.20)
-                _z(fmt, "grave in front of deck", view, p, C.LOCATION_GRAVE, 1.30)
-                _z(fmt, "banish in front of grave", view, p, C.LOCATION_REMOVED, 0.72)
-                _z(fmt, "field at monster row depth", view, p, C.LOCATION_SZONE, 1.30, 5)
+                # RELATION-based pile placement: the back corner piles sit
+                # BEHIND the spell row (z > ROW_SZONE + half a zone), the
+                # graveyard IN FRONT of the deck, the banished pile in
+                # front of the graveyard, the field zone at the monster
+                # row depth - checked against the live row constants
+                var row_mz := _tile_z(view, p, C.LOCATION_MZONE, 0)
+                var row_sz := _tile_z(view, p, C.LOCATION_SZONE, 0)
+                var row_field := _tile_z(view, p, C.LOCATION_SZONE, 5)
+                var row_deck := _tile_z(view, p, C.LOCATION_DECK, 0)
+                var row_grave := _tile_z(view, p, C.LOCATION_GRAVE, 0)
+                var row_banish := _tile_z(view, p, C.LOCATION_REMOVED, 0)
+                var row_extra := _tile_z(view, p, C.LOCATION_EXTRA, 0)
+                var row_pendl := _tile_z(view, p, C.LOCATION_SZONE, 6)
+                _rel(fmt, "deck behind spell row",
+                                absf(row_deck) > absf(row_sz) + 0.3, row_deck)
+                _rel(fmt, "extra behind spell row",
+                                absf(row_extra) > absf(row_sz) + 0.3, row_extra)
+                _rel(fmt, "grave in front of deck",
+                                absf(row_grave) < absf(row_deck) - 0.3, row_grave)
+                _rel(fmt, "banish in front of grave",
+                                absf(row_banish) < absf(row_grave) - 0.3, row_banish)
+                _rel(fmt, "field at monster row depth",
+                                absf(row_field - row_mz) < 0.02, row_field)
+                _rel(fmt, "corner piles outside the columns",
+                                _tile_x(view, p, C.LOCATION_DECK, 0)
+                                > absf(_tile_x(view, p, C.LOCATION_SZONE,
+                                                int(cols) - 1)) + 0.1, 0.0)
                 if pendulum:
-                        _z(fmt, "pendulum-left between field+extra", view, p,
-                                        C.LOCATION_SZONE, 2.42, 6)
-                        _z(fmt, "pendulum-right between grave+deck", view, p,
-                                        C.LOCATION_SZONE, 2.42, 7)
+                        _rel(fmt, "pendulum at spell row depth",
+                                        absf(row_pendl - row_sz) < 0.02, row_pendl)
+                # the corner columns: extra deck + field + pendulum-left on
+                # ONE side, deck + grave + banished on the OTHER (mirrored
+                # 180 deg per side - a clone, not a mirror)
+                _rel(fmt, "extra+field same column",
+                                absf(_tile_x(view, p, C.LOCATION_EXTRA, 0)
+                                - _tile_x(view, p, C.LOCATION_SZONE, 5)) < 0.02, 0.0)
+                _rel(fmt, "deck+grave same column",
+                                absf(_tile_x(view, p, C.LOCATION_DECK, 0)
+                                - _tile_x(view, p, C.LOCATION_GRAVE, 0)) < 0.02, 0.0)
 
         # LINK formats: the shared extra monster tiles sit IN FRONT of the
-        # 4th monster column (x = the 4th column's x), registered under
-        # BOTH sides' mirrored slots
+        # 4th monster column (x == the 4th column's x), registered under
+        # BOTH sides' mirrored slots, on the center strip (z == 0)
         if emz > 0:
-                var x4 := (3.0 - (cols - 1) * 0.5) * 1.06
+                var x4 := _tile_x(view, 0, C.LOCATION_MZONE, 3)
                 for con in 2:
                         for seq in [5, 6]:
                                 var t: Dictionary = view._zone_tiles.get(
@@ -130,7 +164,8 @@ func _boot_and_check(fmt: String) -> void:
         _eq(fmt, "pile counter count", view._pile_badges.size(), 8)
         for key in view._pile_badges:
                 var badge: Label3D = view._pile_badges[key]
-                _eq(fmt, "counter depth-test off", int(badge.no_depth_test), 1)
+                _eq(fmt, "counter depth-tested (floats above the piles)",
+                                int(badge.no_depth_test), 0)
                 _eq(fmt, "counter billboarded",
                                 int(badge.billboard == BaseMaterial3D.BILLBOARD_ENABLED), 1)
                 var zone: Array = view.state.zones[int((key as String).split("/")[0])] \
@@ -147,20 +182,27 @@ func _tile(view: DuelView3D, fmt: String, what: String, p: int, loc: int, seq: i
         _eq(fmt, "%s tile present" % what, int(not t.is_empty()), int(expect))
 
 
-func _z(fmt: String, what: String, view: DuelView3D, p: int, loc: int,
-                expect_z: float, seq := 0) -> void:
+## The z coordinate of one zone tile (0.0 when the tile is missing).
+func _tile_z(view: DuelView3D, p: int, loc: int, seq: int) -> float:
         var t: Dictionary = view._zone_tiles.get("%d/%d/%d" % [p, loc, seq], {})
         if t.is_empty():
-                failures.append("%s: %s tile missing" % [fmt, what])
-                checks += 1
-                return
-        var pos: Vector3 = (t["tile"] as MeshInstance3D).position
-        var want := Vector3(0, 0, expect_z) * (1.0 if p == 0 else -1.0)
-        _eq(fmt, "%s (z=%.2f want %.2f)" % [what, pos.z, want.z],
-                        absf(pos.z - want.z) < 0.02, true)
-        _eq(fmt, "%s x side" % what, pos.x, -3.42 if loc == C.LOCATION_EXTRA
-                        or (loc == C.LOCATION_SZONE and seq == 5)
-                        or (loc == C.LOCATION_SZONE and seq == 6) else 3.42, 0.01)
+                return 0.0
+        return (t["tile"] as MeshInstance3D).position.z
+
+
+## The |x| coordinate of one zone tile (0.0 when the tile is missing).
+func _tile_x(view: DuelView3D, p: int, loc: int, seq: int) -> float:
+        var t: Dictionary = view._zone_tiles.get("%d/%d/%d" % [p, loc, seq], {})
+        if t.is_empty():
+                return 0.0
+        return absf((t["tile"] as MeshInstance3D).position.x)
+
+
+## One relation check (ok = the relation holds; detail is diagnostic).
+func _rel(fmt: String, what: String, ok: bool, detail := 0.0) -> void:
+        checks += 1
+        if not ok:
+                failures.append("%s: %s (at %.2f) - relation does not hold" % [fmt, what, detail])
 
 
 func _eq(fmt: String, what: String, got, want, tol := -1.0) -> void:

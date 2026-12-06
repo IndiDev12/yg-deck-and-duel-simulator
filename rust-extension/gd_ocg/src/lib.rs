@@ -16,7 +16,7 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 use godot::builtin::{GString, PackedByteArray, PackedInt32Array, PackedInt64Array, PackedStringArray, Vector2i};
 use godot::classes::RefCounted;
-use godot::obj::{Base, Gd};
+use godot::obj::Base;
 use godot::prelude::{godot_api, godot_print, ExtensionLibrary, GodotClass, gdextension};
 
 mod ffi;
@@ -270,6 +270,18 @@ unsafe extern "C" fn cb_log_handler(payload: *mut c_void, string: *const c_char,
 // setcode string parsing ("0x3008 0x121", "122", "" ...)
 // ---------------------------------------------------------------------------
 
+/// Parses the cdb `setcode` value into the card's 16-bit series list.
+///
+/// ROUND 32 root cause: the classic cdb stores setcode as ONE INTEGER
+/// packing up to FOUR 16-bit series (e.g. 4194526 = 0x4000DE = the
+/// Exodia (0xDE) AND Forbidden One (0x40) archetypes together). The
+/// old parser read each token as a plain `u16`, so any multi-series
+/// value (> 0xFFFF) failed the parse and was SILENTLY DROPPED - the
+/// card lost every archetype in the engine, every `IsSetCard` check
+/// failed and its effects could never activate ("a lot of cards not
+/// able to activate effects"). Values over 0xFFFF now split into their
+/// four 16-bit series chunks; plain single-series numbers, "0x"-style
+/// tokens and delimiter lists keep working.
 fn parse_setcodes(raw: &str) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::new();
     for token in raw.split(|c: char| c == ' ' || c == ',' || c == ';') {
@@ -278,13 +290,24 @@ fn parse_setcodes(raw: &str) -> Vec<u16> {
             continue;
         }
         let value = if let Some(hex) = token.strip_prefix("0x").or_else(|| token.strip_prefix("0X")) {
-            u16::from_str_radix(hex, 16).ok()
+            u64::from_str_radix(hex, 16).ok()
         } else {
-            token.parse::<u16>().ok()
+            token.parse::<u64>().ok()
         };
         if let Some(v) = value {
-            if v != 0 && !out.contains(&v) {
-                out.push(v);
+            if v > 0xFFFF {
+                // one packed multi-series value: four 16-bit chunks
+                for shift in [0u32, 16, 32, 48] {
+                    let series = ((v >> shift) & 0xFFFF) as u16;
+                    if series != 0 && !out.contains(&series) {
+                        out.push(series);
+                    }
+                }
+            } else {
+                let series = v as u16;
+                if series != 0 && !out.contains(&series) {
+                    out.push(series);
+                }
             }
         }
     }
@@ -391,18 +414,30 @@ impl OcgDuel {
     /// `c<passcode>.lua` are loaded on demand; `constant.lua`,
     /// `utility.lua` and every other non-card `.lua` in the roots are
     /// preloaded into each new duel.
+    ///
+    /// If a duel is ALREADY created when the roots arrive, the scriptlib
+    /// is (re)preloaded into it right away: `utility.lua` defines the
+    /// `GetID` global every card script calls on its first line, so the
+    /// caller-side ordering (recreate-before-roots vs roots-before-
+    /// recreate) can never leave card scripts running without it
+    /// ("attempt to call a nil value (global 'GetID')").
     #[func]
-    fn set_script_roots(&self, paths: PackedStringArray) {
-        let mut roots = SCRIPT_ROOTS.write().unwrap();
-        roots.clear();
-        for p in paths.as_slice() {
-            let path = PathBuf::from(p.to_string());
-            if path.is_dir() && !roots.contains(&path) {
-                roots.push(path);
+    fn set_script_roots(&mut self, paths: PackedStringArray) {
+        {
+            let mut roots = SCRIPT_ROOTS.write().unwrap();
+            roots.clear();
+            for p in paths.as_slice() {
+                let path = PathBuf::from(p.to_string());
+                if path.is_dir() && !roots.contains(&path) {
+                    roots.push(path);
+                }
             }
         }
-        let roots = roots.clone();
+        let roots = SCRIPT_ROOTS.read().unwrap().clone();
         refresh_script_paths(&roots);
+        if self.is_valid() {
+            self.preload_scriptlib();
+        }
     }
 
     /// Registers a lua script in memory (e.g. downloaded or generated).
@@ -736,14 +771,32 @@ impl OcgDuel {
         }
         // 0) bit-table compatibility chunk (classic scripts need bit.*)
         unsafe { load_script_into(self.duel, "_gd_bit_compat.lua", BIT_COMPAT_CHUNK.as_bytes()) };
-        // 1) fixed preload order
-        for name in PRELOAD_ORDER {
-            self.preload_one(name);
-        }
-        // 2) every non-card lua in the roots, alphabetical
+        // Per-root preload, in ROOT order: every non-card .lua file of
+        // every script root loads (constant.lua + utility.lua first so a
+        // root's own library dependencies exist, then the rest
+        // alphabetically). Loading is keyed per (root, file) - NOT per
+        // file name: with an EDOPro script pack dropped next to the
+        // built-in res://script subset, name-dedupe skipped the PACK's
+        // constant.lua / utility.lua, so every pack proc_*.lua and
+        // cards_specific_functions.lua half-crashed at load (`Cost` /
+        // `EFFECT_FLAG_CANNOT_NEGATE` / `aux.FunctionWithNamedArgs`
+        // nil) and cards ended up with partially registered effects.
+        // Re-loading the pack's scriptlib REPLACES the globals with the
+        // modern definitions, exactly like EDOPro loads its own pack.
+        //
+        // Round 30: the pack's SUBFOLDERS' scriptlib loads too (root
+        // files first, then each immediate subfolder's non-card .lua in
+        // folder order) - the ProjectIgnis pack ships
+        // unofficial/proc_unofficial.lua + rankup_functions.lua there,
+        // and unofficial card scripts require them.
         let roots = SCRIPT_ROOTS.read().unwrap().clone();
-        let mut names: Vec<String> = Vec::new();
         for root in roots {
+            // 1) the root's fixed preload order
+            for name in PRELOAD_ORDER {
+                self.preload_one(&root, name);
+            }
+            // 2) every other non-card lua of THIS root, alphabetical
+            let mut names: Vec<String> = Vec::new();
             if let Ok(rd) = std::fs::read_dir(&root) {
                 for entry in rd.flatten() {
                     let path = entry.path();
@@ -764,29 +817,65 @@ impl OcgDuel {
                     }
                 }
             }
-        }
-        names.sort();
-        for name in names {
-            self.preload_one(&name);
+            names.sort();
+            for name in names {
+                self.preload_one(&root, &name);
+            }
+            // 3) the immediate subfolders' non-card lua (unofficial/
+            //    proc_unofficial.lua, ...), folder order alphabetical
+            let mut subs: Vec<PathBuf> = Vec::new();
+            if let Ok(rd) = std::fs::read_dir(&root) {
+                for entry in rd.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        subs.push(path);
+                    }
+                }
+            }
+            subs.sort();
+            for sub in subs {
+                let mut sub_names: Vec<String> = Vec::new();
+                if let Ok(rd) = std::fs::read_dir(&sub) {
+                    for entry in rd.flatten() {
+                        let path = entry.path();
+                        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                            continue;
+                        };
+                        if !ext.eq_ignore_ascii_case("lua") {
+                            continue;
+                        }
+                        let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
+                            continue;
+                        };
+                        if is_card_script_name(file) {
+                            continue;
+                        }
+                        if !sub_names.iter().any(|n| n == file) {
+                            sub_names.push(file.to_string());
+                        }
+                    }
+                }
+                sub_names.sort();
+                for name in sub_names {
+                    self.preload_one(&sub, &name);
+                }
+            }
         }
     }
 
-    fn preload_one(&mut self, name: &str) {
-        if !self.is_valid() || self.preloaded.contains(name) {
+    fn preload_one(&mut self, root: &PathBuf, name: &str) {
+        let key = format!("{}/{}", root.display(), name);
+        if !self.is_valid() || self.preloaded.contains(&key) {
             return;
         }
         let bytes = if let Some(b) = MEMORY_SCRIPTS.read().unwrap().get(name).cloned() {
             Some(b)
         } else {
-            let roots = SCRIPT_ROOTS.read().unwrap();
-            roots
-                .iter()
-                .find_map(|r| std::fs::read(r.join(name)).ok())
-                .map(Arc::new)
+            std::fs::read(root.join(name)).ok().map(Arc::new)
         };
         if let Some(bytes) = bytes {
             unsafe { load_script_into(self.duel, name, &bytes) };
-            self.preloaded.insert(name.to_string());
+            self.preloaded.insert(key);
         }
     }
 }

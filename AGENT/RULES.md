@@ -196,18 +196,136 @@ the setup dialog until the owner asks for them.
    image just to show a card on the field.
 2. Card art loads LAZILY: a card's texture is requested only when its
    face can be seen (viewed side's hand, face-up board cards) or when
-   it is about to be revealed. Deck piles stay cover-only. Prefetch
-   per sync: viewed hand + both extra decks + the top 3 of each deck.
-3. The duel engine is fed ONLY the ydk decks' cards (+ alias targets
-   + every token) via `CardDatabase.get_ocg_feed_arrays_for` - never
-   the whole cdb.
+   it is about to be revealed. SET CARDS render the cover for BOTH
+   sides (S23 round 27 revision) - no 3D art is loaded for own sets;
+   the owner peeks through the hover / focus PREVIEW panel (card
+   database, not the 3D texture). Deck piles stay cover-only.
+   Prefetch per sync: viewed hand + both extra decks + the top 3 of
+   each deck.
+3. The duel engine is fed ONLY the cards of EVERY ydk the duel loads
+   (primary + self-mode opponent + tag partner; alias targets + every
+   token) via `CardDatabase.get_ocg_feed_arrays_for` - never the whole
+   cdb. A deck left out of the feed plays at type 0 (broken
+   identities) - the round-27 "player B" rule.
 4. The CLIENT shuffles the ydk before feeding and mirrors the SAME
-   order (verified at the C level: the core never shuffles a fed
-   deck; feeding [S1, S0, S2...] with seq 0..N makes the engine list
-   == the mirror; draws pop the mirror's back). Shuffle effects
-   resync via query. NOBODY shuffles decks or hands manually - the
+   order, resolved through the ENGINE's add_card redirect rules
+   (extra-deck monsters -> extra pile whichever section lists them;
+   non-extra cards listed in #extra -> main deck) so the feed and the
+   mirror stay equal to the engine zone-by-zone (R17). (verified at
+   the C level: the core never shuffles a fed deck; feeding
+   [S1, S0, S2...] with seq 0..N makes the engine list == the mirror;
+   draws pop the mirror's back). Shuffle effects resync via query.
+   NOBODY shuffles decks or hands manually - the
    manual Shuffle Deck entry and the dummy's shuffle answer are
    forbidden.
 5. Every dummy (practice opponent) response must be VALID - a rejected
    answer makes the core reply MSG_RETRY in a loop (the reported
    zone-pick freeze). Formats verified with build-ocg/hang/game_core.
+
+## R16. The scriptlib must be complete and ordered (round 26)
+
+The engine's lua environment gets EVERY non-card `.lua` of EVERY
+script root preloaded (per-(root, file) dedupe - never per file name:
+the bundled res://script subset must not shadow the pack's
+constant.lua / utility.lua), constant.lua + utility.lua first within
+each root, and the preload runs inside OCG_CreateDuel -
+`set_script_roots` re-preloads into a live duel so the caller's order
+can never leave `GetID` undefined. A card script that fails at load
+leaves the card with NO effects (or worse, half-registered ones) -
+treat any "attempt to call a nil value" from a card script as an
+environment bug, not as a missing script.
+
+## R18. Set cards are face-down to everyone; the owner peeks via preview (round 27, owner-mandated)
+
+1. A set card on the field renders its COVER for BOTH sides - the
+   owner's sets included (owner: "it should be face-down set if these
+   are but can see their preview when hover or focus on them").
+2. The owner's knowledge lives in the PREVIEW GATE, not the render:
+   own field cards (incl. sets) are previewable on hover / keyboard
+   focus; the opponent's only when face-up. Round 26's
+   art-up-for-owner rendering is REVERTED.
+
+## R19. Field cards must win the pick ray over their zone tiles (round 27)
+
+Zone tile colliders stay BELOW the card colliders (thin, low boxes -
+the card lying on the tile is the closer collider and receives the
+click / hover). During a ZONE selection all card picking is off
+(cards would swallow the ray aimed at the tiles); during a CARD
+selection the tiles' picking is off. A taller tile collider eating
+every field-card click was the round-27 "cannot interact with
+field's cards" root cause - never raise the tiles above the cards.
+
+## R20. The deck feed mirrors the engine, and the engine is fed every deck (round 27)
+
+See S25/S26: the card database feed covers every deck in the config,
+and the feed/mirror resolution follows the engine's add_card
+redirects exactly (R17 zero-desync holds for mis-built decks too).
+
+## R21. F12 and duel keys work without GUI focus (round 27)
+
+Duel keyboard routing goes through `_unhandled_input` (not
+`_unhandled_key_input` - that one only fires along the GUI focus
+chain and the duel scene has no focused control by default: F12,
+Tab / arrows / Enter / B / M / E / Esc were all dead until a 2D
+button happened to be clicked). The debug console always opens via
+F12, the top-right Debug button, and its "Open folder" button
+reveals user://debug in the system file manager (the saved JSONL
+files live in the hidden user:// directory).
+
+## R17. The mirror is verified, not trusted (round 26)
+
+The duel debug recorder (DuelDriver.debug) compares the client's
+board mirror against the engine's own zone queries after every
+message batch. A duel release is only considered clean when single /
+self / tag / puzzle TestDuel runs report ZERO desyncs and zero core
+errors; the JSONL auto-dump (user://debug/) is the reproduction case
+whenever a desync exists. Never disable the verification to "fix" a
+report - fix the mirror.
+
+## R22. The player answers every decision the engine asks THEM (round 29)
+
+Tribute summons (SELECT_TRIBUTE) and synchro/xyz/ritual material
+picks (SELECT_SUM) are answered by the PLAYER through the glow /
+thumbnail-popup / Confirm flow - never auto-picked "first monsters
+left to right". The only auto-answered prompts left are the ones
+with no dedicated UI yet (counters, sorts, unselect, announces -
+documented in docs/duels.md), and every auto-answer must stay VALID
+(a rejected answer MSG_RETRY-loops the engine).
+
+## R23. Forced chain prompts never offer Pass (round 29)
+
+The core REJECTS a -1 answer while MSG_SELECT_CHAIN is forced
+(playerop.cpp: `if(!forced && returns == -1) return TRUE` then
+`< 0` -> MSG_RETRY). The chain popup hides the Pass button while
+forced and says "This activation is forced - pick a card"; free
+prompts keep Pass. Never re-introduce a cancel path on a forced
+select - it reproduces the battle-resolve "not a valid choice"
+retry loop.
+
+## R24. Card art is loaded BEFORE it is shown (round 44)
+
+Every paced 3D spawn / move / refresh path and every popup thumbnail
+uses CardThumbnailLoader.get_texture_small_blocking (main thread): the
+art - or the themed COVER when the file is missing / fails to decode -
+is applied BEFORE the mesh enters the scene or the transition starts.
+A texture popping in mid-animation is a bug. Bulk prefetches (deck
+tops, pile viewers) keep the ASYNC path.
+
+## R25. ONE duel popup instance, one canonical chrome (round 44)
+
+The duel scene owns exactly ONE DuelPopup (scenes/reusable_components/
+DuelPopup.tscn): every engine prompt UI runs through it (question
+modes + card-list modes). Never add a second prompt panel beside it -
+the "popup behind a popup" class of bugs died with the merge. The
+attack-target SELECT_CARD is answered on the 3D board alone (the
+glowing monsters are the pick UI) - no popup for it.
+
+## R26. Hand rows are STRAIGHT shared-rotation strips (round 44)
+
+Both hand rows share ONE rotation each (near: HAND_RECLINE + the row
+center yaw; far: standing backs square to the viewer). No per-card
+billboarding (it fanned the row into an arc), and the paced flights
+target `_hand_rest_rotation` so they land exactly where the per-frame
+loop holds the card (no end-of-tween snap). Sync paths never re-tween
+a card that is mid-animation - only the event's own paced handler
+retargets it.
