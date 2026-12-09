@@ -6,6 +6,429 @@ it describes.
 
 ## Current state
 
+Round 50 delivered - THE MODULARIZATION round (the owner's "divide large
+code files" order): every GDScript over ~800 lines is split into
+single-responsibility modules inside folder groups, ZERO behavior change.
+The ceiling held: the largest script in gdscripts/ is now duel_scene.gd
+at 799 lines (was duel_view_3d.gd at 4169).
+
+THE PATTERN (uniform across all splits - keep using it for future work):
+each oversized root kept its path / class_name / signals / ALL member
+state / scene attachment, and delegates to RefCounted subsystem modules
+(`var view: <RootType>` back-ref; modules NEVER preload the root - they
+reference it only via its global class_name, so no preload cycles). New
+roots that had no class_name gained one (DuelScene, DeckEditor) except
+CardDatabase (an autoload - a class_name there is a hard parse error in
+4.6, its modules use a loose `var view: Node`). Virtuals (_ready /
+_process / _input) stay on the roots and delegate. String-based method
+refs (connect/call_deferred/Callable) resolve on the module that now
+owns the target. Pure-static classes (DuelMessages) became static
+module namespaces with static delegators.
+
+THE LAYOUT (folders as groups):
+- gdscripts/duel/view3d/   - 14 modules (field_builder, phase_console,
+  board_sync, pile_badges, hand_animator, hand_layout, camera_rig,
+  selection, input_focus, reveal, badges, screen_map, vfx,
+  outline_textures) under the slimmed duel_view_3d.gd (728)
+- gdscripts/duel/scene/    - 9 modules (hud, timeline, event_players,
+  prompts, select_flows, view_bridge, action_panel, player_popup,
+  navigation) under duel_scene.gd (799, now class_name DuelScene)
+- gdscripts/duel/popup/    - 6 modules (modes, questions, card_lists,
+  pick_state, entries, layout) under duel_popup.gd (625)
+- gdscripts/duel/driver/   - 5 modules (puzzle, replay, dummy, queries,
+  helpers) under DuelDriver.gd (668)
+- gdscripts/deck_editor/   - 6 modules (status_bars, counters,
+  sort_controls, ban_menus, settings, deck_files) under DeckEditor.gd
+  (346, now class_name DeckEditor)
+- gdscripts/duel/state/    - event_apply (616) + queries under
+  DuelState.gd (313; the `class Card` inner class STAYS in the root -
+  it is referenced as DuelState.Card everywhere)
+- gdscripts/duel/messages/ - parse, select_parsers, responses under
+  DuelMessages.gd (231; the `class Reader` inner class STAYS in the
+  root - tests/trigger_probe.gd uses DuelMessages.Reader)
+- gdscripts/search/db/     - prompt_strings, queries under
+  CardDatabase.gd (709; autoload path unchanged)
+- gdscripts/duel/server_dialog/ - config, duel_mode, sections under
+  server_settings_dialog.gd (498)
+
+THE VERIFICATION (nothing shipped without it): headless Godot 4.6 +
+gdtoolkit. Baseline captured BEFORE the refactor (TestDuel: PASS /
+MIRROR DESYNCS 0 / core errors 0; popup_standalone_check PASS;
+state_mirror_check PASS), identical results AFTER the merge, plus three
+new smoke probes (tests/r50_editor_smoke, r50_carddb_smoke,
+r50_serverdlg_smoke - the old probes never loaded the deck editor, the
+db prompt strings or the server dialog) - all PASS. Multiple splits
+carry byte/token-level equivalence proofs (every original line kept or
+moved, bodies verbatim modulo the mechanical view. qualification).
+Group sums grew only by delegator overhead: view3d 4169->4697, scene
+3585->3782, popup 1594->1936, driver 1455->1710, editor 1159->1391,
+state 1010->1095, messages 811->887, carddb 824->926, serverdlg
+812->980.
+
+KNOWN QUIRKS PRESERVED DELIBERATELY (zero-behavior-change rule): the
+pre-existing self_view_swing_check SCRIPT ERROR ('cards' on a synthetic
+keyless dict in _auto_fallback_prompt) is byte-identical to the
+baseline and still reports PASS; the "No .cdb card database found"
+push_error is environmental (cdb/ ships empty; the game downloads the
+real database); tests/r49_ui_check.gd is STALE (its own parse error
+predates this round). Nothing about the owner's animation/popup backlog
+was touched - that work continues next round inside the new modules
+(hand animations live in view3d/hand_animator.gd + view3d/hand_layout.gd
++ scene/event_players.gd; the chains strip in popup/entries.gd; ATK/DEF
+order in view3d/hand_animator.gd _refresh_stat_row_orders).
+
+Round 49 delivered - THE FLIGHT-INTEGRITY / SELECTIVE-REVEAL / CHAINS-
+STRIP round (the owner's fifth follow-up list). Everything below is on
+top of the Round 48 state (kept below this section).
+
+0. THE LAZY TWEEN START + THE DELAY THAT NEVER KILLS A FLIGHT (the root
+   of "resorting in a blink", "stuck in 3d at deck mesh", "cutted before
+   finishing"): _start_move_tween now (a) captures the flight's START
+   when the tween actually RUNS (after its delay), never at creation -
+   a delayed resort created mid-flight used to snapshot the PRE-flight
+   position and teleport the card back the moment the delay ended; and
+   (b) a DELAYED tween does NOT kill the running flight at creation -
+   the flight keeps animating through the delay and the new tween takes
+   over from wherever the card is when the delay ends (the old code
+   froze the card mid-air for the whole delay window). Only an IMMEDIATE
+   tween replaces the running one.
+1. THE TWO-PHASE ADD REALLY PLAYS NOW: animate_move schedules the
+   phase-2 resort AFTER the phase-1 arc starts (the old order had the
+   arc's tween KILL the new card's just-created delayed glide - the card
+   never glided from the appended right-end slot to its solved slot:
+   "final result of hand cards positions fixed only by new event or by
+   adjust the preview ui"), and resort_hand's DELAYED branch never
+   touches a flying card at schedule time - a per-card timer re-aims it
+   at resort time (the flight finishes; the glide follows). An IMMEDIATE
+   resort (MSG_SHUFFLE_HAND) still re-aims flying cards at once.
+2. THE EVENT PACING COVERS THE REAL ANIMATIONS: _event_delay's MSG_DRAW
+   hold is 0.14*(n-1) + 0.4 + 0.18 (the staggered deals + the flight),
+   and a MSG_MOVE INTO the hand holds 0.42 + 0.02 + 0.3 + 0.045*(n-1) +
+   0.18 (the two-phase add); a plain move is the 0.45 arc. The next
+   event can no longer fire mid-deal / mid-resort and cut the sequence.
+3. THE HAND-CENTER BLACK MESH: _stack_position answers LOCATION_HAND
+   with the HAND ROW slot - the old `_:` fallback returned the FIELD
+   CENTER (0, 0.03, 0), so a hand view created through the safety-net
+   paths (_ensure_view / the drain-time sync) spawned a stray cover mesh
+   in the middle of the board ("black meshes or empty space in their
+   places before these actually drawn/added"). refresh_card's hand path
+   also never targets the board center and never kills a running flight
+   (retarget instead) - the "stuck at the deck mesh until the next
+   event" freeze.
+4. THE SELECTIVE REVEAL: reveal_hand_cards(p, refs) flips ONLY the
+   cards the engine CONFIRMED (MSG_CONFIRM_CARDS's list) - the rest of
+   the hand keeps its backs ("should only reveal related or selected
+   card(s), not all hand cards"). A per-card reveal set (_revealed_cards)
+   drives the resting rotation (_hand_card_rotation - a revealed card
+   rests FACING the camera), the hover / preview rights (revealed cards
+   are inspectable while the notice waits - "recognizable as visible
+   card by the preview ui"), and the flip-back (unreveal inverts only
+   the revealed cards, restoring each one's original visibility). The
+   notice title reads "reveals N card(s)" for a partial reveal.
+5. ATK/DEF ORDER, THE LATE-VISIBLE ROW: _refresh_stat_row_orders runs
+   EVERY frame on EVERY row - the round-48 camera-transform gate +
+   invisible-row skip kept a stat row that turned visible under a
+   STATIONARY far-side camera (a monster summoned while viewing the
+   other player's side) at its wrong order forever. The swap itself
+   stays stateless and idempotent (ATK left of DEF in screen space,
+   whatever the view).
+6. MSG_SELECT_CHAIN (16) IS THE THUMBNAIL STRIP: the chains picking
+   section is the horizontal card strip - ONLY card thumbnails (no name
+   title nor subtitle beside them), centered, horizontally scrolling
+   past the popup width. Click picks (gold frame), click again or
+   Confirm activates; the round-48 vertical list and its height-cap
+   solve are gone (that list was also the last "popup expanded in
+   height" case).
+7. THE UNSELECT BOARD CLICK: _on_selection_picked routes the glowing-
+   card click to the unselect round when the release selection is live -
+   the suppressed-popup tribute flow (round 48) emitted selection_picked
+   for glowing cards but only the SELECT_CARD prompt was handled, so
+   clicking the highlighted tribute monsters did NOTHING. It now answers
+   the round exactly like the popup thumbnail did.
+8. THE INSTANT HOVER PREVIEW: the preview panel's art fetch is
+   full cache -> small cache -> BLOCKING small decode (a few ms, one
+   card) - the preview never sits on the cover waiting for the worker
+   thread ("late and delay in card preview ui animation when hover on
+   thumbnails in deck, grave, banish..etc preview popups"). The pile
+   viewer's cause overlay (the row + icon at the bottom of each
+   thumbnail) is mouse-TRANSPARENT - the badge used to eat the hover.
+
+Round 49 probe: tests/r49_ui_check.tscn (lazy tween, hand slot fallback,
+event pacing, selective reveal + hover rights, late-visible ATK/DEF row).
+
+## Previous state (Round 48)
+
+Round 48 delivered - THE HAND-DEAL-SEMANTICS / REVEAL / POPUP-TIGHTENING
+round (the owner's fourth follow-up list). Highlights:
+
+0. THE APPEND-SLOT MAPPING, THE ROOT FIX (48b): _hand_append_slot now
+   GROWS the row to the event's total marker count and reads the card's
+   marker by HAND INDEX (p0: child == hand index; p1: child ==
+   n-1-hand index). The old "solved + k" math broke on a row grown
+   ENTIRELY by appends (the opening deal's seed growth leaves
+   appended == child_count, solved == 0): the next draw read child 0 -
+   the LEFTMOST slot - and the card LANDED ON the first card while its
+   own marker slot stayed empty (draw_glitch_probe's B deal-cuts 4 -> 0;
+   the owner's "black meshes or empty space in their places"). The
+   animate_move bound check measures the row's TOTAL markers now too.
+1. THE NO-RESORT DRAW: _layout_hands re-solves only when the marker
+   count mismatches the LAID count (the cards this pass places), never
+   the raw hand size - a QUEUED-but-unplayed arrival used to re-solve +
+   RE-CENTER the row on every event batch through the pacing window,
+   sliding the resting cards (the owner's "drawing new cards by ocgapi
+   regulary should not make resorting"). A regular draw appends the new
+   card at the PLAYER-RELATIVE RIGHT end; nothing else moves. Only the
+   width-bound overflow (a big hand) takes the compression re-solve.
+2. THE TWO-PHASE HAND ADD (a move into the hand): PHASE 1 flies the
+   card to the appended right-end slot with the old cards FROZEN;
+   PHASE 2 (right after the flight) resorts the whole row - the full
+   re-solve glides every card with the shuffle-style stagger
+   (resort_hand's mid-flight cards RE-AIM their running tween instead
+   of killing it - retarget_flight).
+3. CENTERED SEED GROWTH: an EMPTY row (the opening deal) grows from the
+   seed anchor (the centered row's left slot), so the fully-grown row
+   lands centered with NO pre-reserved slots (no gaps under cards that
+   have not been dealt).
+4. HAND REVEALS (MSG_CONFIRM_CARDS): hand cards hidden to the viewer
+   flip FACE-UP with a smooth 0.32s rotation (art blocking-loaded
+   first), a centered NOTICE popup waits for the player's OK (the paced
+   timeline HOLDS - show_notice / notice_confirmed, never answered to
+   the engine), then the flip inverts and every card returns to its
+   ORIGINAL visibility. Replays auto-confirm after a beat.
+5. ATK/DEF SCREEN ORDER, THE STATELESS SWAP: the per-frame pass swaps
+   the row's children whenever the MEASURED screen order is wrong (ATK
+   right of DEF), so a row that was already reversed and then read
+   wrong again (the swing back to the near view) can never stay wrong
+   (the r47 un-flip bug). Verified near / far / back by r48_ui_check
+   AND the new StatOrderLive probe (no manual calls - pure _process).
+6. POPUP TIGHTENING: the yes/no prompts (EFFECTYN 12/13) render the
+   effect card as the small 40x58 TITLE CHIP (the 132x192 art row is
+   retired); the min-size solver ZEROES the custom minimum before each
+   pass and runs FOUR settling passes (two identical measurements end
+   it), so a mode switch that REMOVED content shrinks back (the stale
+   tall place-bar / yes-no sizes died); the chains list (SELECT_CHAIN
+   16) grows the popup to its entries (the scroll's min height carries
+   the list, capped by the pane) - the thumbnails actually render; the
+   MSG_SELECT_PLACE (18) bar stays a compact one-liner.
+7. THE UNSELECT BAR (SELECT_UNSELECT_CARD 26): board-only release picks
+   (tribute material from fields / hands) NEVER open the thumbnail
+   popup - the glowing 3D cards ARE the pick UI; an open range (min <
+   max) shows the compact centered BAR (the place-bar design) with the
+   running count + Finish. Pile picks keep the thumbnail popup.
+8. THE RESULT BANNER (win / loss / draw): _center_result_banner
+   re-solves the panel at SHOW time - content-sized (min zeroed,
+   reset_size, combined minimum) with its CENTER on the pane center
+   (the old build-time preset left its top-left corner at the center).
+
+Verification this round: draw_glitch_probe PASS (A/B/C/D all 0 - the
+4 B deal-cuts of the first 48 cut died with the 48b append fix),
+r48_ui_check 33/0 (draw no-resort / two-phase add / stat order near-far-
+back / chains list / yes-no tight / place bar / unselect board-only /
+reveal hold+flip-back / result center), r47_ui_check 34/0 (the yes-no
+art-row checks updated to the chip), TestDuel SINGLE + SELF PASS (0 core
+errors), camera_rig_probe PASS, StatOrderLive PASS, state_mirror 37/0,
+self_view_swing, console_reason, pile_cause, popup_circle,
+response_popup, popup_standalone all green. ritual_unselect /
+battle_effect / activation / cost_cause / history_finish carry the SAME
+(or fewer) script-pack-less failures as the delivered round-47 baseline
+(the sandbox tree has no cdb / script pack - the owner's full copy
+does); format_check carries the SAME 14 pre-existing field-zone
+relation failures documented at round 47.
+
+Round 47 delivered - THE IDENTITY / FORCED-TEXTURE-GATE / POPUP-REDESIGN
+round (the owner's third follow-up list). Highlights:
+
+0. DRAW GLITCH, THE ROOT FIX: the pending-hand tracking is now
+   IDENTITY-based. DuelState tags the EXACT Card objects onto the
+   MSG_DRAW / MSG_MOVE events at apply time ("_cards" / "_card");
+   the scene's pending set and animate_draw key on the objects, never
+   on "hand.size() - drawn + i" index math (the state keeps ADVANCING
+   while the paced playback lags - the erase un-pended the WRONG card,
+   a relayout pre-placed the not-yet-drawn card at its hand slot and
+   the deal teleported it back to the deck: "appears in hand,
+   disappears, then the drawing animation"). draw_glitch_probe now
+   reads A/B/C/D ALL ZERO (baseline showed the pop-in live).
+   The rotation blink died with it: a resting hand card never re-poses
+   through apply_pose() (refresh_card -> note_face only; the row owns
+   the rotation).
+1. FORCED TEXTURE GATE (the owner's rule: "NO DUEL STARTS NOR
+   GENERATING SERIES OF CARD 3D MESHES BEFORE GETTING TEXTURES"): both
+   start paths (duel + replay) collect every KNOWN code in the state
+   mirror (both decks + extras) and AWAIT their textures (the loader's
+   worker thread; missing art resolves to the cover) BEFORE
+   driver.begin() - frame-driven polling, ~0.4 s on a missing-art set.
+   Every spawn path keeps the per-card BLOCKING fetch (mesh BUILT with
+   its art), popups / pile viewers open on the new INSTANT
+   cached-or-cover fetch (get_texture_small_cached) with late art
+   swapping in through small_thumbnail_loaded - a 40-card pile popup
+   no longer decodes 40 images on its open frame.
+2. UNKNOWN-CARD PREVIEW: hovering a card the viewer may not identify
+   (the far hand, an opponent's set card, a code the cdb lacks) shows
+   the CARD COVER with grayed translucent HeaderPanel/CardInfo, every
+   badge hidden and EMPTY text (CardPreview.show_unknown) - never a
+   fabricated level-0/ATK-0 panel. The preview's texture fetch answers
+   from the small cache on a cold full-size miss (the full art upgrades
+   silently) and the flip animation is snappy (0.12 s total, no
+   cover beat).
+3. ATK/DEF STAT ROW: ATK stays LEFT of DEF in SCREEN SPACE from BOTH
+   perspectives (per-frame screen-order check flips the HBox3D children
+   when the camera swings / rig rotates); each stat colors green/red by
+   its OWN live-vs-base direction (0-base gains color now too); the row
+   OVERLAYS the monster meshes (no_depth_test + render_priority 20,
+   like the pile counters). camera_rig_probe verifies the order both
+   views.
+4. POPUP REDESIGN: the title EXPANDS THE POPUP HORIZONTALLY (autowrap
+   OFF; wraps only past the pane width - the tall yes/no popups died
+   with it); OPTION + SELECT prompts carry the small RELATED-CARD CHIP
+   beside the title (set_title_art - a real 40x58 thumbnail in the
+   header again, mouse-transparent); collapse hides EVERY thumbnail
+   (the art rows AND the chip, not just the scroll); MSG_SELECT_PLACE
+   renders as the centered BAR ([title + msg] left, Confirm right -
+   show_place_bar / update_place_count); every decorative overlay in
+   popups / pile viewers is MOUSE_FILTER_IGNORE (badges never eat
+   hover).
+5. WIN/LOSS/DRAW PANEL: hangs on the VIEWPORT PANE (PRESET_CENTER
+   centers it on the actual view); the record saves under the GIVEN
+   name only (history + replay together) - an empty name AUTO-DISCARDS
+   (the dated auto replay-save is GONE, the Discard button is GONE).
+6. HAND RESORT: MSG_SHUFFLE_HAND (the ocgapi shuffle case) GLIDES every
+   card to its new slot with a per-card stagger + low arc
+   (view.resort_hand + DuelCardView.animate_shuffle_to); a card LEAVING
+   the hand closes the row's gap in PARALLEL with its flight (the old
+   code only re-slid on arrivals).
+7. UNSELECT_CARD (26) at a REGULAR tribute is the ENGINE'S choice, not
+   a client bug: modern ocgapi scripts answer tribute material picks
+   through Duel.SelectUnselectCard (the multi-round release flow), so
+   the popup reads "Select cards to tribute / release" with the
+   Finish button - that is the intended presentation for msg 26.
+
+Verification this round: draw_glitch_probe PASS (A/B/C/D all 0),
+TestDuel SINGLE + SELF PASS (0 core errors, 0 retries),
+popup_circle_probe PASS (probe now waits for the PRESENTED prompt -
+the raw driver signal fires long before the timeline drains),
+response_popup_check 30/0 (probe skips hidden buttons - the place-bar
+Confirm stays inert in the tree while other modes are open),
+popup_standalone_check 15/0, NEW r47_ui_check 36/0 (title expand /
+chip / collapse art rows / place bar / unknown preview),
+camera_rig_probe PASS (+ the new stat-order check), console_reason,
+battle_effect, state_mirror, ritual_unselect, tex_smoke all green.
+format_check carries 14 PRE-EXISTING field-zone relation failures
+(verified identical on the pre-round-47 tree via git stash - the
+round-46 zone-depth relations, NOT touched this round).
+
+Round 46 delivered - THE CAMERA-RIG + POPUP-TYPE-CIRCLE + FIELD-TEXT +
+TRUE-LATE-TEXTURE round (the owner's follow-up list after round 45;
+PLUS a hard compile fix the round-45 tree needed - see 0). Highlights:
+
+0. COMPILE FIX (blocker): round 45's `_layout_hands` used
+   `var view := _views[card] if _views.has(card) else _ensure_view(card)`
+   - a ternary the analyzer CANNOT type (Variant vs DuelCardView) = a
+   hard PARSE ERROR: the whole duel scene failed to compile and load.
+   Now an explicit typed get(). Verified by actually RUNNING Godot
+   4.6 headless (TestDuel passes end-to-end).
+1. CAMERA RIG (duel settings > 3D View): ROTATION on all three axes
+   (X tilt -50..55, Y orbit -180..180, Z ROLL -45..45), a ZOOM
+   multiplier (0.4..2.5x, migrates the old duel_view_dist as 1/dist)
+   and a camera-relative MOVE offset on all three axes (X screen
+   right, Y screen up, Z dolly toward the field), all LIVE through
+   refresh_camera(). Move + roll apply AFTER the solve in
+   _apply_camera_pose (translate_object_local / rotate_object_local),
+   so the fit's guards still hold for the default framing; the hand
+   rows' camera-plane billboards follow the roll (hands stay parallel
+   to the tilted screen). A "Reset 3D view" button restores the rig.
+2. POPUP-TYPE CIRCLE: the bottom-right "i" circle now shows an
+   INSTANT custom hover card (PanelContainer, no native tooltip
+   delay) naming the CURRENT popup / prompt by the OCG API
+   definition (message + id + UI mode + whose answer it waits for).
+   It tracks EVERY live prompt - including MSG_SELECT_IDLECMD /
+   MSG_SELECT_BATTLECMD which render through the phase console and
+   never open the panel (the old hover read "No popup open" while
+   the duel sat on the idle prompt).
+3. FIELD TEXTS: the pile counters / ATK-DEF rows / zone captions
+   solve their pixel_size from their LIVE camera distance
+   (_refresh_field_text_scales) so they read at a CONSTANT angular
+   size - the pile counters at exactly the level / rank badge's size
+   (the owner: "deck/extra deck, grave..etc, field texts are very
+   small, except level/rank/rating is good"). Re-run on every camera
+   refit / perspective swing / rig change.
+4. LATE TEXTURES (the REAL fix): the round-45 prewarm only CACHED
+   the art - a REUSED deck-pile view (the opening-hand cards and
+   mid-duel draws ride their old deck meshes) never got it APPLIED:
+   the drawn card flew and rested with a null face. Now every spawn
+   passes the BLOCKING-loaded texture through the DuelCardView
+   constructor (the mesh is BUILT with its art), the old/new card
+   loops in animate_draw apply the cached art to reused views, xyz
+   overlay materials load their faces, and a face-up card with
+   MISSING art renders the themed COVER on its front quad (never a
+   gray blank).
+5. DRAW GLITCH (the REAL fix): beside round 45's viewless-card skip,
+   the scene now tracks the cards whose presentation event (MSG_DRAW
+   / MSG_MOVE-to-hand) still sits QUEUED (_pending_hand_cards +
+   view.set_pending_hand_cards) - _layout_hands skips them WHATEVER
+   their view state, so a not-yet-dealt card can never be
+   pre-placed at its hand slot (the probe-verified pop-in). The
+   OPENING hands are marked pending at view build (they arrive as
+   MSG_DRAW events once begin() runs). Mid-flight cards are never
+   SNAPPED by instant relayouts anymore - only re-targeted when
+   their slot actually moved (DuelCardView.tween_target /
+   retarget_flight).
+6. HEADLESS TEST SUITE (new): tests/draw_glitch_probe.gd (pop-in /
+   deal-cut / rotation-blink / late-texture detectors over a full
+   auto-played duel - all ZERO after the fixes),
+   tests/camera_rig_probe.gd (all 7 rig controls move the camera),
+   tests/popup_circle_probe.gd (the hover card names the live
+   prompt). tests/self_view_swing_check.gd updated to round 44+
+   semantics (_present_prompt / auto-answered kinds); the chain-list
+   entries render their card-state badges again (round 29 spec,
+   lost in the round-44 redesign); response_popup_check updated to
+   the centered-popup + label-per-entry reality.
+
+Round 45 delivered - THE POPUP-CLARITY + HAND-BILLBOARD + STAT-ROW round
+(the owner's consolidated list after round 44). Highlights:
+
+1. POPUPS: the title NEVER trims (autowrap instead of the ellipsis);
+   the acting-card TITLE CHIP is GONE (no popup renders a small
+   thumbnail beside its title anymore - the response / chains / select
+   / pick-status popups all render the title alone); EVERY popup sits
+   EXACTLY CENTERED in the view (the smart positioning - top-center
+   question slots, near-anchor card-list placement, hand-band
+   avoidance - is fully retired); an EMPTY chains list hides the whole
+   picking section (title + Pass only, no confusing empty selection
+   box); the gold selection frame renders ON TOP of the entry's click
+   button (picked state is actually visible); every popup open is
+   tagged with its OCG API message type (message_type) and a small
+   always-present circle at the pane's bottom-right shows it on hover
+   ("Current popup: MSG_SELECT_CHAIN (16), Mode: CHAINS") so popup
+   issues can be reported by type.
+2. ATK / DEF: ONE custom 3D HBox (HBox3D) per monster zone -
+   [ATK] ["/"] [DEF], ZERO separation - sitting at the zone's LOCAL
+   bottom edge (real 3D placement, depth-tested). The pile counters
+   are real 3D labels riding just above their own pile top (they can
+   be occluded by the hand row instead of painting over it) - zone
+   texts never overlay out-of-zone items anymore.
+3. THE 3D HAND: both rows are CAMERA-PLANE BILLBOARDED (every card
+   shares the camera's exact basis - cards render parallel to the
+   screen plane, undistorted by the view projection; the far row flips
+   180 degrees so the backs face the viewer). The DRAW GLITCH root
+   cause died: the driver applies events to the state BEFORE the
+   paced timeline plays them, so eager layouts (_layout_hands on
+   perspective swings / refits) created views for just-drawn cards at
+   their final slots - the card appeared in the hand, then teleported
+   to the deck when the deal started. _layout_hands now skips cards
+   without views while the timeline is ahead (set_timeline_ahead) and
+   resting hand cards hold the ROW rotation directly (no apply_pose
+   snap-blink); slides / parallel-shifts tween toward the ROW rotation
+   (no end-of-tween snap).
+4. DEFENSE POSITION: the monster defense rotation is applied
+   CLOCKWISE (yaw offset -90 instead of +90).
+5. TEXTURES: the blocking fetch now covers every paced path - draws
+   (prewarm), board syncs (_sync_zone), the embedded animation view,
+   the reveal overlay and the pile viewer; a face never pops in after
+   the mesh entered the scene.
+6. DUEL SETTINGS: a "3D View" section - view rotation (yaw orbit),
+   view tilt (pitch) and view distance sliders, applied LIVE through
+   DuelView3D.refresh_camera().
+
 Round 44 delivered - THE UNIFIED POPUP + HAND-STABILITY round (the
 owner's 3D + UI reports after round 43). Highlights:
 
@@ -1568,6 +1991,147 @@ reference screenshot (see docs/round21.md):
 7. Piles: clicking deck / graveyard / banished / extra opens the
    viewer; entries preview on click.
 8. Esc closes menus; Menu returns to Home.
+
+## ROUND 51 - the hand/reveal/popup reliability pass
+
+Owner feedback round (all [] / [/] items), fixed in the modular layout:
+
+1. REVEAL (hand confirms) is a real 3D half-turn now:
+   `DuelCardView.animate_flip_180` - a quaternion-slerped 180-degree
+   rotation of the card AROUND ITS OWN CENTER at its hand slot. The
+   faces point at the reveal's AUDIENCE (the other side of the
+   revealing player): the opponent's reveal turns toward the viewer,
+   the own side's reveal turns away (showing the card to the other
+   player) - the flip animation is seen by BOTH players whichever
+   side reveals. The unflip is the same half-turn in reverse; the
+   faces swap back to their original visibility mid-rotation (past
+   edge-on). A card mid-flight flips the moment its flight completes
+   (defer_flight_done - the reveal never cuts a flight).
+2. The reveal (and the hover preview) resolve cards by IDENTITY now:
+   `event_apply` tags MSG_CONFIRM_CARDS with the exact Card objects at
+   APPLY time (`e["_cards"]`), `reveal.gd` prefers the tag, and the
+   preview's LIVE values resolve through `state_card_of(view)` - a
+   later reorder in the same batch can never flip / preview the wrong
+   card ("preview showed the info of other card in hand instead of the
+   actual revealed one(s)").
+3. The hand ADD (deck / extra / grave / banished / field -> hand) is
+   a real two-phase sequence again: PHASE 1 flies the card to the
+   player-relative right end; PHASE 2 (recenter_hand) fires the moment
+   the phase-1 flight COMPLETES - through the new FLIGHT-COMPLETION
+   PROMISE (`defer_flight_done`), never a floating timer. The promise
+   survives retargets; an instant relayout resolves it at once.
+4. MSG_SHUFFLE_HAND resorts through a PRIVACY-PRESERVING 3-phase
+   animation: (A) every card gathers onto the row's center stack
+   (indistinguishable), (B) a stacked beat while the reorder applies
+   underneath, (C) the pile deals out by order - a viewer can no longer
+   track where a face-down card went.
+5. DRAWS are realtime displacement again: the row re-solves for the
+   new count at once; the old cards glide in PARALLEL with the staggered
+   deal (no pre-reserved empty slots, no black placeholder meshes).
+   Exits already did this; arrivals now match.
+6. Every flight now ENDS in its final state: a 4-second watchdog
+   (`flight_stuck` / `finish_flight_now` in the view's process loop)
+   snaps any wedged flight onto its recorded target - no more hands
+   frozen mid-board until the next event or a preview-ui adjust fixes
+   them.
+7. No hand mesh renders before its texture: `_layout_hands` carries a
+   BLOCKING face gate (`_ensure_face`) for face-up hand cards whose
+   art is still missing (the async-preloaded far side at the first
+   turn, the self-mode view swing).
+8. Popups: the SELECT (field-card picking) family renders as ONE thin
+   row - compact title + the thumbnail strip + count + Cancel +
+   Confirm all in the single strip HBox, centered to the view (no
+   header / note / footer rows). MSG_SELECT_OPTION renders its text
+   options in a VBOX inside a vertical scroll, centered in the view
+   (thumbnail options - the position prompt - keep the horizontal
+   row).
+
+## ROUND 52 - the round-5 feedback pass (crash + regressions + hand order)
+
+Owner feedback round (every item of the round-5 list), fixed in the
+modular layout. Root causes found: round 51 was a DOUBLE-APPLIED patch
+(duplicated declarations/blocks) plus a promise-order bug, and its two
+headline behaviors (the strip bar / the OPTION vbox) shipped broken.
+
+1. THE RUNTIME CRASH IS FIXED: `PopupQuestions.show_buttons` called
+   `view._use_scroll(...)` but the root `DuelPopup` never had that
+   delegator - every MSG_SELECT_OPTION with text options aborted the
+   popup mid-open (`E ... Nonexistent function '_use_scroll' in base
+   'PanelContainer (DuelPopup)'`, questions.gd:78) and HUNG the duel
+   with no answer UI. The delegator exists now
+   (`duel_popup.gd -> modes._use_scroll`), and the new
+   `scripts/r52_check.py` static gate (delegator existence, duplicate
+   declarations, block-scope indentation, bracket balance - diffed
+   against the r51 baseline) proves the class of bug is gone.
+2. The double-applied-patch garbage is gone: the duplicate
+   `var _strip_bar_mode` (class member, twice), the duplicated
+   `_set_mode` / `_clear_content` / `_refresh_sub_panels` blocks in
+   popup/modes.gd and the duplicated bar-chrome block in
+   popup/pick_state.gd.
+3. THE SELECT (field-card picking) POPUP IS A REAL THIN BAR NOW: one
+   HBox row - [compact title][the thumbnails' scroll][count][Cancel]
+   [Confirm] - with COMPACT 96x140 thumbnails (the popup's height is
+   one small card, ~162px). The round-51 version put EVERYTHING inside
+   the scroll with no width driver: the popup collapsed into a narrow
+   sliver ("u broke thumbnails of cards selection popup"). Now the
+   scroll carries a content-derived MIN WIDTH (clamped to the pane
+   minus the pinned chrome) and the title / count / Cancel / Confirm
+   are PINNED beside it - only the thumbnails ever scroll. The bar
+   dies with the mode switch (the shared scroll is re-parented out
+   before the bar frees - popup/modes.gd `_clear_content`).
+4. THE OPTION (effect choice) POPUP: the text options render as a VBOX
+   of full-width buttons inside a VERTICAL SCROLL, vertically centered
+   by default; the popup hugs the button column up to a 248px cap and
+   scrolls past it. The sub-panel visibility follows the ATTACHMENT
+   (whichever slot `_use_scroll` last attached), so a question prompt
+   rendered through the scroll (this one) shows correctly - the old
+   `not _top_anchored` logic kept it hidden. Thumbnail options (the
+   position prompt) keep the horizontal row.
+5. THE HAND ADD ORDER (draw / move from deck, extra, grave, banished,
+   field -> hand) is the strict two-phase sequence the owner asks for:
+   PHASE 1 - the card flies to the player-relative RIGHT EDGE of the
+   resting row (append slot PAST the edge; the old cards do NOT move;
+   NO pre-reserved empty slot, NO placeholder - the round-51 draw
+   re-solved the row at once and left a visible gap / black mesh at
+   the destination "before these actually drawn"). PHASE 2 - the
+   moment the flight COMPLETES, recenter_hand runs directly (the
+   dynamic realtime displacement; one animation for the whole batch).
+   The round-51 bug: `defer_flight_done` was registered BEFORE the
+   flight started, so it saw a resting card, fired AT ONCE, and the
+   "resort" ran while the add still flew - the two-phase order never
+   happened and the hand ended de-centered ("positions ... to center
+   cards in hand not updating"). The promise is registered AFTER the
+   flight now (board_sync.animate_move / animate_draw).
+6. DRAWS follow the SAME two-phase order (animate_draw rewritten):
+   the staggered deal lands past the row's right edge, the old cards
+   stay frozen, and ONE recenter runs when the LAST deal flight
+   completes. A hand too wide to append takes the compression path
+   (full re-solve + parallel glide - a physical fan compresses as it
+   grows; never an idle gap). Hand-exits keep the immediate parallel
+   re-solve (realtime displacement on ANY hand change).
+7. THE SHUFFLE RESORT leaks nothing: the deal-out phase starts only
+   after EVERY gather flight has completed (gather end =
+   0.26 + 0.02*(n-1), hold 0.12) - the round-51 timer fired at a flat
+   0.36s, so with more than a handful of cards the last gatherers
+   were STILL IN FLIGHT when the deal re-aimed them straight to their
+   new slots, and a viewer could track a face-down card end to end
+   ("the animation make players able to see where a card in hand even
+   facedown"). The pile now fully forms before it deals - gather,
+   stacked beat, deal, ONE animation.
+8. NO POP-IN MESHES FROM LATE LAYOUTS: recenter_hand / resort_hand /
+   the draw's old-card pass NEVER spawn a view for a card whose
+   presentation event has not played (pending / timeline-ahead) -
+   spawning one at its final slot was the "card appears then
+   vanishes" / black-mesh class. The card's own event owns it.
+9. The event pacing covers the real animation lengths: the DRAW hold
+   covers both phases (deal + recenter + stagger), the SHUFFLE hold
+   covers the fixed gather timing - the next event can no longer cut
+   the recenter mid-glide.
+10. Verification: `tests/r52_ui_check.tscn` (headless probe - the
+    OPTION vbox opening at all, the strip-bar structure / compact
+    size / pinned chrome / count gating / mode-switch cleanup, the
+    draw + add two-phase order with the centered-row invariant, the
+    shuffle pile-forms-before-deal check).
 
 ## Next (candidates, not started)
 

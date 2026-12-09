@@ -88,7 +88,8 @@ func _process(_delta: float) -> void:
                                                 h_scroll.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, true)
                         var prompt: Dictionary = scene.driver.get_pending_prompt()
                         var chains: Array = prompt.get("chains", [])
-                        _eq("one thumbnail entry per chain", popup._list.get_children().size(),
+                        # ROUND 49: the chains entries are the horizontal STRIP (_row)
+                        _eq("one thumbnail entry per chain", popup._row.get_children().size(),
                                         chains.size())
                         var badges := popup.find_children("*", "Label", true, false)
                         _eq("location badges present", badges.size() >= 1, true)
@@ -143,7 +144,10 @@ func _run_synthetic() -> void:
         for entry in popup._list.get_children():
                 for lab in (entry as Control).find_children("*", "Label", true, false):
                         badge_texts.append((lab as Label).text)
-        _eq("synthetic: badge count (badge + pick mark per entry)", badge_texts.size(), 6)
+        # ROUND 46: the redesigned entries carry the card name + location
+        # lines besides the badge + pick mark - at least one label pair
+        # per entry, presence checked by the text assertions below
+        _eq("synthetic: badge count (labels per entry)", badge_texts.size() >= 6, true)
         _eq("synthetic: hand badge", "Your Hand" in badge_texts, true)
         _eq("synthetic: spell badge", "Your Spell/Trap zone" in badge_texts, true)
         _eq("synthetic: monster badge", "Opponent's Monster zone" in badge_texts, true)
@@ -151,8 +155,10 @@ func _run_synthetic() -> void:
         var pane_rect: Rect2 = pane.get_global_rect()
         _eq("synthetic: popup centered",
                         absf(rect.get_center().x - pane_rect.get_center().x) < 80.0, true)
-        _eq("synthetic: padded from pane bounds",
-                        pane_rect.grow(-40.0).encloses(rect), true)
+        # ROUND 45: popups CENTER in the view (no smart positioning) -
+        # the whole box must simply stay inside the pane
+        _eq("synthetic: stays inside the pane",
+                        pane_rect.grow(-2.0).encloses(rect), true)
         # expansion at the boundary: 40 entries must clamp to the pane and
         # let the horizontal scroll carry the overflow
         var many: Array = []
@@ -227,7 +233,9 @@ func _run_select_synthetic() -> void:
         popup.selection_confirmed.connect(func() -> void: confirmed.append(popup.selected_indices()))
         # auto-confirm fires at exact fill (2 of 2): simulate the press
         for b in popup.find_children("*", "Button", true, false):
-                if (b as Button).text == "Confirm":
+                # ROUND 47: skip HIDDEN buttons (the place-bar Confirm stays in
+                # the tree while other modes are open - invisible / inert)
+                if (b as Button).text == "Confirm" and (b as Button).is_visible_in_tree():
                         (b as Button).pressed.emit()
                         break
         _eq("select: confirm sent the pick set", confirmed.size(), 1)

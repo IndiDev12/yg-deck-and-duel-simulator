@@ -1,7 +1,8 @@
 # Standalone response-popup smoke check (no engine needed):
 #   godot --headless --path . res://tests/popup_standalone_check.tscn
 # Instantiates the popup directly, drives both modes (chains + select),
-# the toggle / confirm / cancel flow, and the smart positioning math.
+# the toggle / confirm / cancel flow, and the ROUND 45 centered
+# placement (the smart positioning is retired).
 extends Node
 
 var checks := 0
@@ -21,7 +22,7 @@ func _ready() -> void:
         await get_tree().process_frame
         await _chains_mode()
         await _select_mode()
-        _position_math()
+        await _position_math()
         print("popup standalone checks: ", checks, " failures: ", failures.size())
         for f in failures:
                 print("[psc] FAIL: ", f)
@@ -39,7 +40,8 @@ func _chains_mode() -> void:
         await get_tree().process_frame
         await get_tree().process_frame
         _eq("chains: opens", popup.is_open(), true)
-        _eq("chains: entries", popup._list.get_children().size(), 2)
+        # ROUND 49: the chains entries are the horizontal STRIP (_row)
+        _eq("chains: entries", popup._row.get_children().size(), 2)
         var pass_btn: Button = null
         for b in popup.find_children("*", "Button", true, false):
                 if (b as Button).text == "Pass":
@@ -84,23 +86,24 @@ func _select_mode() -> void:
 
 
 func _position_math() -> void:
-        # _smart_position directly: anchor low (near the hand) -> popup
-        # placed ABOVE the anchor and never intersecting the hand band
+        # ROUND 45: every popup centers EXACTLY in the view (the smart
+        # positioning - anchors, hand-band avoidance - is retired)
         popup.visible = true
-        popup._centered = false
-        popup._hand_band = Rect2(230, 547, 820, 173)
-        popup._anchor = Vector2(640, 600)
+        # pin the size so the centered expectations are deterministic
+        popup.custom_minimum_size = Vector2(400, 200)
         popup.size = Vector2(400, 200)
-        var pos: Vector2 = popup._smart_position(pane)
-        _eq("position: above low anchor", pos.y < 600, true)
-        var rect := Rect2(pos, popup.size)
-        _eq("position: off the hand band", rect.intersects(Rect2(230, 547, 820, 173)), false)
-        _eq("position: inside pane x", pos.x >= 8.0 and pos.x <= 1280 - 400 - 8.0, true)
-        _eq("position: inside pane y", pos.y >= 8.0 and pos.y <= 720 - 200 - 8.0, true)
-        # high anchor -> popup below the anchor
-        popup._anchor = Vector2(640, 200)
-        var pos2: Vector2 = popup._smart_position(pane)
-        _eq("position: below high anchor", pos2.y > 200, true)
+        popup._apply_placement()
+        await get_tree().process_frame
+        await get_tree().process_frame
+        var pane_size := pane.size
+        var got_size := popup.size
+        var pos := popup.position
+        _eq("position: centered x", absf(pos.x - (pane_size.x - got_size.x) * 0.5) < 1.0, true)
+        _eq("position: centered y", absf(pos.y - (pane_size.y - got_size.y) * 0.5) < 1.0, true)
+        _eq("position: fully inside pane",
+                        pos.x >= 0.0 and pos.y >= 0.0
+                        and pos.x + got_size.x <= pane_size.x
+                        and pos.y + got_size.y <= pane_size.y, true)
 
 
 func _eq(what: String, got, want) -> void:

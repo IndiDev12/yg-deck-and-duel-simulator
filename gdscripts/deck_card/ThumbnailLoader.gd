@@ -239,12 +239,40 @@ func get_texture_small_blocking(id: int) -> Texture2D:
                 _small_cache.erase(old)
         return small
 
+## ROUND 47: the INSTANT cached fetch for popup / pile-viewer thumbnails:
+## answers from the small cache, or queues the async load and hands back
+## the COVER placeholder (the art swaps in when `small_thumbnail_loaded`
+## lands). Opening a 40-card pile popup no longer decodes 40 images on the
+## open frame (the "heavy to recognize thumbnails" report) - and with the
+## duel-start texture gate preloading the deck series, mid-duel popups
+## mostly answer from the cache anyway.
+func get_texture_small_cached(id: int) -> Texture2D:
+        if _small_cache.has(id):
+                _small_order.erase(id)
+                _small_order.append(id)
+                return _small_cache[id]
+        request_small(id)
+        return DEFAULT_TEXTURE
+
 ## True once the small (3D) texture is loaded (not the cover fallback).
 func has_small(id: int) -> bool:
         return _small_cache.has(id)
 
 func request_preload(id: int) -> void:
         if _cache.has(id) and _small_cache.has(id): return
+        _queue_mutex.lock()
+        if not _load_queue.has(id):
+                _load_queue.append(id)
+                _semaphore.post()
+        _queue_mutex.unlock()
+
+## ROUND 47: queue a load keyed on the SMALL (3D) cache alone - the full
+## cache can hold a code while the small one does not (a deck built in
+## the editor warms only the full cache), and request_preload's BOTH-
+## caches guard would then never queue it: the duel-start texture gate
+## would stall and cached-or-cover thumbnails would never upgrade.
+func request_small(id: int) -> void:
+        if _small_cache.has(id): return
         _queue_mutex.lock()
         if not _load_queue.has(id):
                 _load_queue.append(id)

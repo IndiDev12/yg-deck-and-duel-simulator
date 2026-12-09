@@ -55,6 +55,11 @@ func _ready() -> void:
         z_index = 60
         mouse_filter = Control.MOUSE_FILTER_STOP
 
+        # ROUND 45: a HARD fixed height - the icon row plus the panel
+        # chrome and nothing else; the box can never grow taller
+        # (the user's "should fixed hight where currently sometimes
+        # become highter")
+        custom_minimum_size = Vector2(ICON_SIZE + 18.0, ICON_SIZE + 16.0)
         var style := StyleBoxFlat.new()
         style.bg_color = Color(0.04, 0.045, 0.06, 0.88)
         style.set_corner_radius_all(6)

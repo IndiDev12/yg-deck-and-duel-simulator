@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://bhomemenu0001"]
 
 [ext_resource type="Theme" uid="uid://bonspx7stmdwy" path="res://assets/themes/default/new_theme.tres" id="1_theme"]
-[ext_resource type="Script" uid="uid://ys1thhsh0k1n" path="res://gdscripts/home_menu.gd" id="2_script"]
+[ext_resource type="Script" uid="uid://r8dxwx3hefpr" path="res://gdscripts/home_menu.gd" id="2_script"]
 
 [node name="Home" type="Control" unique_id=269326750]
 layout_mode = 3

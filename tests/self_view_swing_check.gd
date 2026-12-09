@@ -1,12 +1,14 @@
-# Self-mode view-swing check (round 28):
+# Self-mode view-swing check (rounds 28 / 44 / 46):
 #   godot --headless --path . res://tests/self_view_swing_check.tscn
 #
-# Boots the real Duel scene in SELF mode, then drives the round-28
-# responder-swing rules directly:
-#   - a prompt for player 1 during player 0's turn swings the view to 1
-#   - the auto-answered kinds (tribute / sum / counter / announce) never
-#     swing (and _present_prompt's default branch restores the turn
-#     player immediately)
+# Boots the real Duel scene in SELF mode, then drives the responder-swing
+# rules directly through _present_prompt (ROUND 44: the swing moved out
+# of _on_prompt_ready - it now runs once the paced event timeline has
+# drained, never mid-playback; the old test poked _on_prompt_ready and
+# read a deferred presentation as "no swing"):
+#   - a UI prompt for player 1 during player 0's turn swings the view to 1
+#   - an EMPTY chain window (auto-passed, no UI) and the auto-answered
+#     kinds never swing
 #   - a prompt for the turn player returns the view to the turn player
 extends Node
 
@@ -53,21 +55,32 @@ func _ready() -> void:
         _eq("boot: view starts on the turn player", scene.view.perspective, turn_player)
 
         # 1) a live select for the NON-turn player swings to that side
-        scene._on_prompt_ready({"id": C.MSG_SELECT_CHAIN, "name": "SELECT_CHAIN",
-                        "player": other, "retry": false})
+        # (ROUND 44: the presentation path is _present_prompt now)
+        scene._present_prompt({"id": C.MSG_SELECT_CHAIN, "name": "SELECT_CHAIN",
+                        "player": other, "retry": false, "forced": true,
+                        "chains": [{"con": other, "loc": C.LOCATION_HAND, "seq": 0}]})
         await get_tree().process_frame
         _eq("responder prompt swings the view", scene.view.perspective, other)
 
-        # 2) an auto-answered kind (tribute) never swings; presenting it
-        # restores the turn player's view right away
-        scene._on_prompt_ready({"id": C.MSG_SELECT_TRIBUTE, "name": "SELECT_TRIBUTE",
-                        "player": other, "retry": false, "min": 0, "max": 0,
-                        "cancelable": false, "cards": []})
+        # 1b) an EMPTY chain window auto-passes - no UI, no swing
+        scene.view.set_perspective(turn_player)
+        scene._present_prompt({"id": C.MSG_SELECT_CHAIN, "name": "SELECT_CHAIN",
+                        "player": other, "retry": false, "forced": false,
+                        "chains": []})
         await get_tree().process_frame
-        _eq("auto-answered prompt does not swing", scene.view.perspective, other)
+        _eq("empty chain window does not swing", scene.view.perspective, turn_player)
+
+        # 2) an auto-answered kind never swings (ROUND 30: tribute /
+        # SELECT_CARD family are PLAYER-picked now - they open UI and DO
+        # swing; the counter / announce / sort kinds auto-answer with no
+        # UI at all)
+        scene._present_prompt({"id": C.MSG_SELECT_COUNTER, "name": "SELECT_COUNTER",
+                        "player": other, "retry": false, "count": 1, "type": 0})
+        await get_tree().process_frame
+        _eq("auto-answered prompt does not swing", scene.view.perspective, turn_player)
 
         # 3) a prompt for the TURN player returns the view to them
-        scene._on_prompt_ready({"id": C.MSG_SELECT_CARD, "name": "SELECT_CARD",
+        scene._present_prompt({"id": C.MSG_SELECT_CARD, "name": "SELECT_CARD",
                         "player": turn_player, "retry": false, "min": 1, "max": 1,
                         "cancelable": false, "cards": []})
         await get_tree().process_frame

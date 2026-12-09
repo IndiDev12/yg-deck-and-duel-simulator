@@ -88,14 +88,24 @@ var current_path := ""
 var _card_cache: Dictionary[int, Dictionary] = {}
 var _name_cache: Dictionary[int, String] = {}
 var _desc_cache: Dictionary[int, String] = {}
-## System strings (classic ygopro `strings.conf`, `!system <index> <text>`),
-## used to decode the engine's effect-description numbers (option
-## prompts, yes/no questions, select hints). Loaded from user://strings.conf
-## (override) then res://strings.conf.
-var _sys_strings: Dictionary[int, String] = {}
 
-const USER_STRINGS_CONF := "user://strings.conf"
-const RES_STRINGS_CONF := "res://strings.conf"
+## Prompt-string + query modules (round 50 split of this file into
+## single-responsibility modules, zero behavior change - the public
+## methods below delegate 1:1). This autoload script deliberately
+## has NO class_name: an autoload script with a class_name of the
+## same name is a Godot 4 parse error ("Class ... hides an autoload
+## singleton"), so the modules hold a loosely typed back-reference
+## instead (see db/prompt_strings.gd).
+const _DbPromptStrings := preload("res://gdscripts/search/db/prompt_strings.gd")
+const _DbQuery := preload("res://gdscripts/search/db/queries.gd")
+
+var _prompt_strings: _DbPromptStrings
+var _queries: _DbQuery
+
+
+func _init() -> void:
+		_prompt_strings = _DbPromptStrings.new(self)
+		_queries = _DbQuery.new(self)
 
 
 func _ready() -> void:
@@ -520,12 +530,7 @@ func execute(sql: String) -> bool:
 
 
 func card_exists(card_id: int) -> bool:
-
-		var row := query_single(
-				"SELECT id FROM all_datas WHERE id=%d LIMIT 1" % card_id
-		)
-
-		return !row.is_empty()
+		return _queries.card_exists(card_id)
 
 
 #
@@ -550,78 +555,29 @@ func get_card(card_id: int) -> Dictionary:
 
 # ============================================================
 # PROMPT STRINGS (effect descriptions / system strings)
+# - moved to db/prompt_strings.gd (DbPromptStrings module); the
+# autoload API below delegates 1:1 (round 50 split, zero change).
 # ============================================================
 
 ## One system string by its classic index ("", when unknown).
 func get_sys_string(index: int) -> String:
-		return str(_sys_strings.get(index, ""))
+		return _prompt_strings.get_sys_string(index)
 
 ## The card's str-table entry for a 0-based string index (str1..str16).
 func get_card_string(code: int, string_index: int) -> String:
-		if string_index < 0 or string_index > 15:
-				return ""
-		var row: Dictionary = get_card(code)
-		if row.is_empty():
-				return ""
-		return str(row.get("str%d" % (string_index + 1), ""))
+		return _prompt_strings.get_card_string(code, string_index)
 
-## Decodes one engine effect-description number into human text, the
-## EDOPro client's exact formula: `code = desc >> 20` and
-## `stringid = desc & 0xfffff`; code 0 = a SYSTEM string; otherwise the
-## str table of that card. `context_code` (optional) substitutes the
-## card name into [%ls] placeholders. Returns "" when nothing decodes.
+## Decodes one engine effect-description number (delegated).
 func decode_description(desc: int, context_code := 0) -> String:
-		var text := ""
-		var code := desc >> 20
-		var stringid := desc & 0xfffff
-		if code == 0:
-				text = get_sys_string(stringid)
-		else:
-				text = get_card_string(code, stringid)
-		if text.is_empty():
-				return ""
-		return substitute_description(text, context_code)
+		return _prompt_strings.decode_description(desc, context_code)
 
-
-## Fills the [%ls] / %s placeholders of a decoded prompt string: the
-## context card's name (when given), a value ("?" filler) otherwise.
+## Fills the [%ls] / %s placeholders of a decoded prompt string (delegated).
 func substitute_description(text: String, context_code := 0) -> String:
-		if not text.contains("["):
-				return text
-		var name := ""
-		if context_code != 0:
-				name = str(get_card(context_code).get("name", ""))
-		if name.is_empty():
-				name = "a card"
-		return text.replace("[%ls]", name).replace("[%s]", name)
+		return _prompt_strings.substitute_description(text, context_code)
 
-
-## Loads the system-string table (classic `strings.conf`: lines of
-## `!system <index> <text>`; comments and other sections ignored).
+## Loads the system-string table from strings.conf (delegated).
 func _load_sys_strings() -> void:
-		_sys_strings.clear()
-		for candidate in [USER_STRINGS_CONF, RES_STRINGS_CONF]:
-				if not FileAccess.file_exists(candidate):
-						continue
-				var f := FileAccess.open(candidate, FileAccess.READ)
-				if f == null:
-						continue
-				while not f.eof_reached():
-						var line := f.get_line().strip_edges()
-						if not line.begins_with("!system"):
-								continue
-						var rest := line.substr(7).strip_edges()
-						var split := rest.find(" ")
-						if split <= 0:
-								continue
-						var index := rest.substr(0, split).to_int()
-						var value := rest.substr(split + 1).strip_edges()
-						if index > 0 and not value.is_empty():
-								_sys_strings[index] = value
-				f.close()
-				print("cdb: loaded %d system strings from %s" % [_sys_strings.size(), candidate])
-				return
-		push_warning("cdb: no strings.conf found (prompt texts fall back to generic labels)")
+		_prompt_strings._load_sys_strings()
 
 
 func get_card_data(card_id: int) -> Dictionary:
@@ -713,87 +669,16 @@ func get_card_description(card_id: int) -> String:
 
 
 func get_all_card_ids() -> Array[int]:
-
-		var rows := query(
-		"SELECT id FROM all_datas ORDER BY id"
-		)
-
-		var ids: Array[int] = []
-
-		for row in rows:
-				ids.append(row.id)
-
-		return ids
+		return _queries.get_all_card_ids()
 
 
-## Parallel arrays of every cached card, ready for the gd_ocg
-## OcgDuel.feed_cards_batch call (duel engine card database). The level
-## column keeps its raw cdb packing (level + pendulum scales) - the
-## extension unpacks it the same way the preview does.
-## Duel-time engine feed for EXACTLY the given card codes (the ydk
-## decks): each code + its alias target (effects resolve aliases through
-## the engine data) + every TOKEN card (scripts create tokens by code).
-## The duel never feeds the whole cdb into the engine - only what the
-## decks can actually use (resource management rule).
+## Duel-time engine feed (see db/queries.gd for the full doc).
 func get_ocg_feed_arrays_for(codes: Array[int]) -> Dictionary:
-		var wanted := {}
-		for code in codes:
-				if code != 0:
-						wanted[code] = true
-		if not wanted.is_empty():
-				for row in query(
-						"SELECT id, alias FROM all_datas WHERE id IN (%s)"
-						% ",".join(_int_strings(wanted.keys()))
-				):
-						var alias := int(row.get("alias", 0))
-						if alias != 0 and alias != int(row.get("id", 0)):
-								wanted[alias] = true
-		# every token card (scripts create tokens that need their data)
-		for row in query(
-				"SELECT id FROM all_datas WHERE type & 0x4000"
-		):
-				wanted[int(row.get("id", 0))] = true
-		var rows := query(
-				"SELECT id, alias, type, level, attribute, race, atk, def, setcode FROM all_datas WHERE id IN (%s)"
-				% ",".join(_int_strings(wanted.keys()))
-		) if not wanted.is_empty() else []
-		var out := get_ocg_feed_arrays_from_rows(rows)
-		print("cdb: feeding %d cards to the duel engine (ydk + aliases + tokens)" % rows.size())
-		return out
-
-
-func _int_strings(values: Array) -> Array[String]:
-		var out: Array[String] = []
-		for v in values:
-				out.append(str(int(v)))
-		return out
+		return _queries.get_ocg_feed_arrays_for(codes)
 
 
 func get_ocg_feed_arrays_from_rows(rows: Array) -> Dictionary:
-		var codes := PackedInt32Array()
-		var aliases := PackedInt32Array()
-		var types := PackedInt32Array()
-		var levels := PackedInt32Array()
-		var attributes := PackedInt32Array()
-		var races := PackedInt64Array()
-		var attacks := PackedInt32Array()
-		var defenses := PackedInt32Array()
-		var setcodes := PackedStringArray()
-		for row in rows:
-				codes.append(int(row.get("id", 0)))
-				aliases.append(int(row.get("alias", 0)))
-				types.append(int(row.get("type", 0)))
-				levels.append(int(row.get("level", 0)))
-				attributes.append(int(row.get("attribute", 0)))
-				races.append(int(row.get("race", 0)))
-				attacks.append(int(row.get("atk", 0)))
-				defenses.append(int(row.get("def", 0)))
-				setcodes.append(str(row.get("setcode", "")))
-		return {
-				"codes": codes, "aliases": aliases, "types": types,
-				"levels": levels, "attributes": attributes, "races": races,
-				"attacks": attacks, "defenses": defenses, "setcodes": setcodes,
-		}
+		return _queries.get_ocg_feed_arrays_from_rows(rows)
 
 
 func get_ocg_feed_arrays() -> Dictionary:

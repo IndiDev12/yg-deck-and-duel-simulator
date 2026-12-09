@@ -101,7 +101,9 @@ func show_card(code: int, kind: StringName) -> void:
 		if _tween != null and _tween.is_valid():
 				_tween.kill()
 		_reveal_code = code
-		var face := CardThumbnailLoader.get_texture(code)
+		# ROUND 45: blocking fetch - the reveal starts on the real art
+		# (or the cover fallback), never on a blank card
+		var face := CardThumbnailLoader.get_texture_small_blocking(code)
 		var cover := CardThumbnailLoader.DEFAULT_TEXTURE
 		var front_mat := _front.material_override as StandardMaterial3D
 		var back_mat := _back.material_override as StandardMaterial3D

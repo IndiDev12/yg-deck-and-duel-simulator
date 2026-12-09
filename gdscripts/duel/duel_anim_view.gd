@@ -175,8 +175,7 @@ func _on_face_loaded(code: int, texture: Texture2D) -> void:
 ## The art (cover fallback) for the card about to animate - requested
 ## BEFORE the animation starts (round 38: no blank-card transitions).
 func _art(code: int) -> Texture2D:
-		CardThumbnailLoader.request_preload(code)
-		return CardThumbnailLoader.get_texture(code)
+		return CardThumbnailLoader.get_texture_small_blocking(code)
 
 
 # ============================================================

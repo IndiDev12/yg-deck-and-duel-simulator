@@ -64,11 +64,36 @@ func _available_height_cap() -> float:
 func _update_pivot() -> void:
         pivot_offset = size * 0.5
 
+## ROUND 47: direct texture swaps with NO flip animation - the
+## unknown-card cover (hovering a card the viewer may not identify) and
+## the silent full-art upgrade when the loader's worker thread lands it.
+func set_texture_direct(new_tex: Texture2D) -> void:
+        if new_tex == null or new_tex == texture:
+                return
+        if flip_tween != null and flip_tween.is_valid():
+                flip_tween.kill()
+        next_texture = null
+        scale = Vector2.ONE
+        texture = new_tex
+
+
+## ROUND 47: show the card COVER directly (the unknown-card preview).
+func set_cover_direct() -> void:
+        if flip_tween != null and flip_tween.is_valid():
+                flip_tween.kill()
+        next_texture = null
+        scale = Vector2.ONE
+        if cover_texture != null:
+                texture = cover_texture
+
+
 ## Flip animation: the card starts FACE-DOWN on the card cover, then flips
 ## over - the visual effect of a card being revealed by flipping it. When a
 ## NEW card is hovered while a flip is still running, the running animation
 ## is killed and a FRESH flip starts from the FIRST frame with the new
 ## texture - never a hard skip to the end state.
+## ROUND 47: SNAPPY - the beat + halves shrunk (0.06 + 0.1 + 0.1 down to
+## 0.12 total): hovering through a list of cards no longer reads laggy.
 func play_flip_animation(new_tex: Texture2D) -> void:
         # re-hovering the very card that is already fully shown does nothing
         if new_tex == texture and next_texture == null \
@@ -90,14 +115,12 @@ func play_flip_animation(new_tex: Texture2D) -> void:
         flip_tween.set_trans(Tween.TRANS_QUAD)
         flip_tween.set_ease(Tween.EASE_IN_OUT)
 
-        # short face-down beat so the cover clearly registers ...
-        flip_tween.tween_interval(0.06)
         # ... the face-down card flips shut ...
-        flip_tween.tween_property(self, "scale:x", 0.0, 0.1)
+        flip_tween.tween_property(self, "scale:x", 0.0, 0.06)
         # ... swap to the card face ...
         flip_tween.tween_callback(_update_preview_card)
         # ... and the face flips open again, revealing the card
-        flip_tween.tween_property(self, "scale:x", 1.0, 0.1)
+        flip_tween.tween_property(self, "scale:x", 1.0, 0.06)
 
 func _update_preview_card() -> void:
         if next_texture:

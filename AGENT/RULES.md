@@ -329,3 +329,39 @@ target `_hand_rest_rotation` so they land exactly where the per-frame
 loop holds the card (no end-of-tween snap). Sync paths never re-tween
 a card that is mid-animation - only the event's own paced handler
 retargets it.
+
+## R27. Popups center exactly; titles never trim; no title thumbnails (round 45)
+
+EVERY DuelPopup placement is an exact pane center (`_apply_placement` ->
+`_center_now`): the smart positioning (CENTER_TOP question slots,
+near-anchor placement, hand-band avoidance) is retired - never
+reintroduce anchor / hand-band logic. The popup title autowraps instead
+of trimming (no `clip_text` / `OVERRUN_TRIM_ELLIPSIS` on the title), and
+NO popup mode renders a thumbnail beside the title (the title chip API is
+a kept-but-ignored no-op). An empty chains list hides the picking
+section entirely (title + Pass, no empty selection box).
+
+## R28. ATK/DEF is one zero-separation 3D HBox at the zone's local bottom edge (round 45)
+
+Every monster zone's stat line is ONE HBox3D - [ATK] ["/"] [DEF] with
+`separation = 0` - positioned at the zone's LOCAL bottom edge (the edge
+nearest the zone's owner). Pile counters are real depth-tested 3D labels
+above their own pile top (they ride the stack height, never the view
+ray): zone texts never float over out-of-zone items (the hand row).
+
+## R29. Hand cards billboard through the CAMERA PLANE (round 45)
+
+Both hand rows' shared rotation IS the camera's basis (card.rotation =
+camera rotation - the standard camera-plane alignment; the far row flips
+PI around the camera's up so the backs face the viewer). Never go back
+to per-card look-at billboards (fan) or fixed 3D recline angles (skew).
+While the paced timeline is behind the state (`set_timeline_ahead`),
+hand cards without views stay off-board until their DRAW / MOVE event
+plays - never eagerly create views at final hand slots (the
+appear-then-teleport draw glitch).
+
+## R30. Monster defense rotation is CLOCKWISE (round 45)
+
+`DuelCardView.board_rotation` applies POS_DEFENSE as a yaw offset of
+MINUS 90 degrees (clockwise from each side's own view of the table).
+Never flip the sign back.

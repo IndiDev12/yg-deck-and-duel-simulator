@@ -571,3 +571,51 @@ DuelConstants MODE_*) flows through DuelSession into DuelDriver.setup.
   Partner" vs "Opponents A & B" with the active duelist in the turn
   line, self mode labels the sides "(A)/(B)" and every verdict says
   which side/team won.
+
+
+## S28. Round 47 - identity pending-hands, forced texture gate, popup redesign
+
+**Identity-based pending hands.** `DuelState._apply_draw` tags the exact
+Card objects onto the event (`e["_cards"]`), `_apply_move` tags the moved
+card (`e["_card"]`); `duel_scene._track_pending_hand_events` /
+`_untrack_pending_hand_event` and `duel_view_3d.animate_draw` key on those
+objects. NEVER re-introduce `hand.size() - drawn + i` index math for the
+pending set or the erase - the state runs AHEAD of the paced playback and
+the indices drift (the pop-in glitch this round finally killed).
+
+**Forced texture gate.** Both duel start paths await
+`_await_card_series(_known_card_series())` BEFORE `driver.begin()` - every
+known code (both decks + extras, from the state mirror) resolves to its
+texture (cover for missing art) first. Popups / pile viewers open through
+`CardThumbnailLoader.get_texture_small_cached` (instant cache-or-cover;
+late art swaps in via `small_thumbnail_loaded`). The 3D spawn paths keep
+the per-card BLOCKING fetch (the mesh is BUILT with its art).
+
+**Unknown-card preview.** `CardPreview.show_unknown()` - cover texture,
+grayed translucent HeaderPanel/CardInfo, every badge hidden, empty text.
+The duel scene routes any not-`preview_ok` hover there; a code the cdb
+lacks also routes there (no fabricated "Card N" rows).
+
+**ATK/DEF stat row.** ATK is always LEFT of DEF in SCREEN SPACE (the
+per-frame `_refresh_stat_row_orders` screen-order check re-orders the
+HBox3D children under any camera); per-stat green/red whenever the live
+value differs from its base; no-depth-test + render_priority 20 so the
+row overlays the monster meshes.
+
+**Popup chrome.** The title never autowraps (the popup expands
+horizontally; wrapping only past the pane width - `_center_now`);
+OPTION / SELECT prompts may set a small related-card chip
+(`set_title_art`); collapse hides ALL thumbnails (art rows + chip);
+MSG_SELECT_PLACE renders through `show_place_bar` / `update_place_count`
+(centered bar: title + msg left, Confirm right).
+
+**Record keeping.** The win/loss/draw panel saves BOTH the history record
+and the replay under the GIVEN name only (`driver.save_replay_as`);
+empty name = auto-discard (`driver.discard_replay`); no dated auto-save,
+no Discard button. The panel hangs on the viewport pane.
+
+**Hand resort.** MSG_SHUFFLE_HAND goes through `view.resort_hand`
+(staggered low-arc glides); hand DEPARTURES re-slide the row in parallel
+with the flight. Hand ORDER itself stays engine-authoritative (the
+round-1 no-client-sort rule) - only MSG_SHUFFLE_HAND / the ocgapi
+reorder events change it.

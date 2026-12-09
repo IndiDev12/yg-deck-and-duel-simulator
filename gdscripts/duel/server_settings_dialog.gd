@@ -15,6 +15,17 @@
 # Networking is not implemented yet - the Host / Join tabs are prefilled
 # and informational; Start Duel confirms an OFFLINE practice duel setup
 # (the duel scene itself arrives in a later round).
+#
+# R50 SPLIT (zero behavior change): the single-responsibility parts
+# moved to gdscripts/duel/server_dialog/ - config.gd (config building +
+# persistence), duel_mode.gd (deck list + duel mode; the planned
+# deck_list.gd was merged into it, see its header) and sections.gd
+# (section builders). This root keeps the class_name, the scene
+# attachment, ALL signals + member state, the public API, the dialog
+# flow and the small helpers, plus one-line delegators so every
+# original method name still resolves here.
+
+
 class_name ServerSettingsDialog
 extends Control
 
@@ -108,6 +119,30 @@ var _no_shuffle_check: CheckBox
 var _start_button: Button
 var _header_note: Label               # header note (theme-aware dimming)
 var _offline_note: Label              # bottom note (theme-aware dimming)
+
+
+## Unsaved second-deck picks of THIS dialog session, per mode key (the
+## tag partner's and the self opponent's deck keep separate memories
+## while toggling modes, on top of the persisted settings).
+# (R50: this var used to sit inside the old DUEL MODE section - member
+# state stays on the root, so it moved up here when that section split
+# out to server_dialog/duel_mode.gd, which reaches it as
+# view._second_deck_picks.)
+var _second_deck_picks := {}
+
+
+# R50 split modules (gdscripts/duel/server_dialog/): RefCounted
+# single-responsibility helpers holding only a `view` reference back to
+# this dialog - they never preload the root, and all state stays here.
+var _config: ServerDialogConfig
+var _duel_mode: ServerDialogDuelMode
+var _sections: ServerDialogSections
+
+
+func _init() -> void:
+		_config = ServerDialogConfig.new(self)
+		_duel_mode = ServerDialogDuelMode.new(self)
+		_sections = ServerDialogSections.new(self)
 
 
 func _ready() -> void:
@@ -302,430 +337,81 @@ func _fit_to_viewport() -> void:
 # ============================================================
 # CONFIG BUILDING + PERSISTENCE
 # ============================================================
+# (R50: bodies moved to server_dialog/config.gd - the one-line
+# delegators below keep every original call site working.)
 
-## Collects the whole dialog into the config Dictionary consumed by the
-## duel starter. Keys (exact): nickname, deck_name, deck_path, mode,
-## partner_deck_name, partner_deck_path (tag only), opponent_deck_name,
-## opponent_deck_path (self only), host, host_port, room_password,
-## join_ip, join_port, format, lp, hand, draw, flag_attack_first,
-## flag_no_shuffle.
+
 func _build_config() -> Dictionary:
-		var nickname := _nickname_edit.text.strip_edges()
-		if nickname.is_empty():
-				nickname = DEFAULT_NICKNAME
-		var deck_name := _selected_deck_name()
-		var deck_path := ""
-		if not deck_name.is_empty():
-				deck_path = _deck_paths[_deck_option.selected]
-		var mode := str(_mode_option.get_item_metadata(_mode_option.selected))
-		var second_name := ""
-		var second_path := ""
-		if _partner_deck_row.visible and _partner_deck_option != null \
-						and _partner_deck_option.selected >= 0 \
-						and _partner_deck_option.selected < _partner_deck_paths.size():
-				second_name = _partner_deck_option.get_item_text(_partner_deck_option.selected)
-				second_path = _partner_deck_paths[_partner_deck_option.selected]
-		return {
-				"nickname": nickname,
-				"deck_name": deck_name,
-				"deck_path": deck_path,
-				"mode": mode,
-				"partner_deck_name": second_name if mode == C.MODE_TAG else "",
-				"partner_deck_path": second_path if mode == C.MODE_TAG else "",
-				"opponent_deck_name": second_name if mode == C.MODE_SELF else "",
-				"opponent_deck_path": second_path if mode == C.MODE_SELF else "",
-				# the active tab decides the role: 0 = Host, 1 = Join
-				"host": _tab_container.current_tab == 0,
-				"host_port": int(round(_host_port_spin.value)),
-				"room_password": _room_password_edit.text,
-				"join_ip": _join_ip_edit.text.strip_edges(),
-				"join_port": int(round(_join_port_spin.value)),
-				"format": str(_format_option.get_item_metadata(_format_option.selected)),
-				"lp": int(round(_lp_spin.value)),
-				"hand": int(round(_hand_spin.value)),
-				"draw": int(round(_draw_spin.value)),
-				"time_limit": int(round(_time_spin.value)),
-				"flag_attack_first": _attack_first_check.button_pressed,
-				"flag_no_shuffle": _no_shuffle_check.button_pressed,
-		}
+		return _config._build_config()
 
 
-## Saves every key to AppSettings (the project's convention for boolean
-## settings: 1 / 0 - AppSettings reloads everything as strings). The
-## second deck is remembered PER MODE (partner for tag, opponent for
-## self).
 func _persist_config(config: Dictionary) -> void:
-		AppSettings.set_setting(KEY_NICKNAME, config["nickname"])
-		AppSettings.set_setting(KEY_DECK_NAME, config["deck_name"])
-		AppSettings.set_setting(KEY_PARTNER_DECK, config["partner_deck_name"])
-		AppSettings.set_setting(KEY_OPPONENT_DECK, config["opponent_deck_name"])
-		AppSettings.set_setting(KEY_MODE, config["mode"])
-		AppSettings.set_setting(KEY_HOST_PORT, config["host_port"])
-		AppSettings.set_setting(KEY_ROOM_PASSWORD, config["room_password"])
-		AppSettings.set_setting(KEY_JOIN_IP, config["join_ip"])
-		AppSettings.set_setting(KEY_JOIN_PORT, config["join_port"])
-		AppSettings.set_setting(KEY_FORMAT, config["format"])
-		AppSettings.set_setting(KEY_LP, config["lp"])
-		AppSettings.set_setting(KEY_HAND, config["hand"])
-		AppSettings.set_setting(KEY_DRAW, config["draw"])
-		AppSettings.set_setting(KEY_TIME_LIMIT, config["time_limit"])
-		AppSettings.set_setting(KEY_ATTACK_FIRST, 1 if config["flag_attack_first"] else 0)
-		AppSettings.set_setting(KEY_NO_SHUFFLE, 1 if config["flag_no_shuffle"] else 0)
+		_config._persist_config(config)
 
 
 # ============================================================
 # DECK LIST
 # ============================================================
+# (R50: bodies moved to server_dialog/duel_mode.gd - the one-line
+# delegators below keep every original call site working.)
 
-## Rebuilds the deck dropdown from the deck folder. Keeps the current
-## pick (by name), then the saved pick, then falls back to the first
-## deck. An empty folder shows "No decks found" and disables Start.
+
 func _refresh_deck_list() -> void:
-		if _deck_option == null:
-				return
-		var keep := _selected_deck_name()
-		_deck_option.clear()
-		_deck_paths.clear()
-		var listing := YdkParser.list_decks()
-		for i in listing.names.size():
-				_deck_option.add_item(listing.names[i])
-				_deck_paths.append(listing.paths[i])
-		if _deck_option.item_count == 0:
-				_deck_option.add_item(NO_DECKS_TEXT)
-				_deck_option.set_item_disabled(0, true)
-				_deck_option.select(0)
-		else:
-				var want := keep if keep != "" else str(AppSettings.get_setting(KEY_DECK_NAME, ""))
-				var idx := 0
-				for i in _deck_option.item_count:
-						if _deck_option.get_item_text(i) == want:
-								idx = i
-								break
-				_deck_option.select(idx)
-		_update_start_availability()
+		_duel_mode._refresh_deck_list()
 
 
 func _selected_deck_name() -> String:
-		if _deck_option == null or _deck_option.selected < 0 \
-						or _deck_option.selected >= _deck_paths.size():
-				return ""
-		return _deck_option.get_item_text(_deck_option.selected)
+		return _duel_mode._selected_deck_name()
 
 
-## Without a deck there is nothing to duel with: Start Duel is disabled
-## and its tooltip explains why. The PUZZLE mode is the exception - it
-## brings its own pre-set field, no deck file needed.
 func _update_start_availability() -> void:
-		if _start_button == null:
-				return
-		var has_deck := _selected_deck_name() != ""
-		var is_puzzle := _mode_option != null and _mode_option.selected >= 0 \
-						and str(_mode_option.get_item_metadata(_mode_option.selected)) == C.MODE_PUZZLE
-		_start_button.disabled = not has_deck and not is_puzzle
-		_start_button.tooltip_text = "Begin the duel with these settings" \
-						if has_deck or is_puzzle else NO_DECKS_TOOLTIP
+		_duel_mode._update_start_availability()
 
 
 # ============================================================
 # DUEL MODE
 # ============================================================
+# (R50: bodies moved to server_dialog/duel_mode.gd - the one-line
+# delegators below keep every original call site working.)
 
-## Mode-specific note under the rules, plus the second-deck row (tag:
-## the partner's deck, self: the OPPONENT side's deck). Called from
-## refresh_state (with the persisted pick) and from the OptionButton
-## signal (index of the new pick).
+
 func _on_mode_selected(index: int) -> void:
-		if _mode_option == null or index < 0 or index >= _mode_option.item_count:
-				return
-		var mode := str(_mode_option.get_item_metadata(index))
-		_partner_deck_row.visible = mode == C.MODE_TAG or mode == C.MODE_SELF
-		match mode:
-				C.MODE_TAG:
-						_partner_deck_caption.text = "Partner deck"
-						_partner_deck_option.tooltip_text = "The tag partner's deck - " \
-										+ "both tag teams' second duelists play it"
-						_mode_note.text = "Tag duel: your team of two " \
-										+ "(you + a partner) against another team - " \
-										+ "each team shares one field and life points, " \
-										+ "and the duelists swap decks every time " \
-										+ "their team's turn comes. You play BOTH " \
-										+ "sides of your own team."
-						_sync_second_deck(KEY_PARTNER_DECK)
-				C.MODE_SELF:
-						_partner_deck_caption.text = "Opponent deck"
-						_partner_deck_option.tooltip_text = "The deck your other " \
-										+ "self plays - pick a different deck so each " \
-										+ "side duels with its own strategy"
-						_mode_note.text = "Self duel: you play BOTH sides " \
-										+ "yourself - every decision is yours and the " \
-										+ "view switches to whoever's turn it is. Pick " \
-										+ "the opponent deck so each side plays its " \
-										+ "own strategy (defaults to the same deck)."
-						_sync_second_deck(KEY_OPPONENT_DECK)
-				C.MODE_PUZZLE:
-						_mode_note.text = "Puzzle: a PRE-SET duel field " \
-										+ "(EDOPro puzzle style) - your side " \
-										+ "starts mid-duel with monsters on " \
-										+ "the field, a stacked hand, a FULL " \
-										+ "extra deck and a 30-card " \
-										+ "graveyard. No deck file needed."
-				_:
-						_mode_note.text = "Single duel: the classic 1 vs 1 " \
-										+ "against the practice partner."
-		_update_start_availability()
+		_duel_mode._on_mode_selected(index)
 
 
-## Rebuilds the second-deck dropdown (same deck folder, used by BOTH the
-## tag partner and the self-mode opponent side). The pick itself is
-## re-synced per mode by _sync_second_deck after this.
 func _refresh_partner_deck_list() -> void:
-		if _partner_deck_option == null:
-				return
-		_partner_deck_option.clear()
-		_partner_deck_paths.clear()
-		var listing := YdkParser.list_decks()
-		for i in listing.names.size():
-				_partner_deck_option.add_item(listing.names[i])
-				_partner_deck_paths.append(listing.paths[i])
-		if _partner_deck_option.item_count == 0:
-				_partner_deck_option.add_item(NO_DECKS_TEXT)
-				_partner_deck_option.set_item_disabled(0, true)
-				_partner_deck_option.select(0)
+		_duel_mode._refresh_partner_deck_list()
 
 
-## Unsaved second-deck picks of THIS dialog session, per mode key (the
-## tag partner's and the self opponent's deck keep separate memories
-## while toggling modes, on top of the persisted settings).
-var _second_deck_picks := {}
-
-
-## Re-picks the second-deck dropdown for one mode's saved key (tag:
-## partner deck, self: opponent deck): the session pick, else the saved
-## pick, else the same deck as the main pick, else the first deck.
-func _sync_second_deck(key: String) -> void:
-		if _partner_deck_option == null or _partner_deck_option.item_count == 0:
-				return
-		var want := str(_second_deck_picks.get(key, ""))
-		if want == "" or want == NO_DECKS_TEXT:
-				want = str(AppSettings.get_setting(key, ""))
-		if want == "":
-				# default: the same deck as the main pick
-				want = _selected_deck_name()
-		var idx := 0
-		for i in _partner_deck_option.item_count:
-				if _partner_deck_option.get_item_text(i) == want:
-						idx = i
-						break
-		_partner_deck_option.select(idx)
-
-
-## Remembers an interactive second-deck pick for the current mode's key.
 func _on_second_deck_selected(_index: int) -> void:
-		if _mode_option == null or _mode_option.selected < 0:
-				return
-		var mode := str(_mode_option.get_item_metadata(_mode_option.selected))
-		var key := KEY_PARTNER_DECK if mode == C.MODE_TAG else KEY_OPPONENT_DECK
-		_second_deck_picks[key] = _selected_deck_name_of(_partner_deck_option, _partner_deck_paths)
-
-
-## Current text of one deck dropdown ("" while unset/disabled).
-func _selected_deck_name_of(option: OptionButton, paths: Array) -> String:
-		if option.selected < 0 or option.selected >= paths.size():
-				return ""
-		return option.get_item_text(option.selected)
+		_duel_mode._on_second_deck_selected(_index)
 
 
 # ============================================================
 # SECTION BUILDERS
 # ============================================================
+# (R50: bodies moved to server_dialog/sections.gd - the one-line
+# delegators below keep every original call site working.)
+
 
 func _build_header() -> HBoxContainer:
-		var header := HBoxContainer.new()
-		header.name = "Header"
-		var title := Label.new()
-		title.text = "Duel Setup"
-		title.add_theme_font_size_override("font_size", 20)
-		header.add_child(title)
-		var spacer := Control.new()
-		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		header.add_child(spacer)
-		_header_note = Label.new()
-		_header_note.text = "Offline practice - networking arrives later"
-		_header_note.add_theme_font_size_override("font_size", 12)
-		_style_secondary_text(_header_note)
-		header.add_child(_header_note)
-		return header
+		return _sections._build_header()
 
 
-## Shared player fields (they used to live inside the Host tab, but
-## both tabs need them - they sit above the TabContainer instead).
 func _build_player_section(box: VBoxContainer) -> void:
-		_add_section_title(box, "Player")
-		var grid := _make_grid()
-		box.add_child(grid)
-
-		_nickname_edit = LineEdit.new()
-		_nickname_edit.custom_minimum_size = Vector2(150, 0)
-		_nickname_edit.tooltip_text = "Your player name"
-		grid.add_child(_make_caption("Nickname"))
-		grid.add_child(_nickname_edit)
-
-		var deck_row := HBoxContainer.new()
-		deck_row.add_theme_constant_override("separation", 8)
-		_deck_option = OptionButton.new()
-		_deck_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_deck_option.tooltip_text = "Decks from the deck folder"
-		deck_row.add_child(_deck_option)
-		var refresh := Button.new()
-		refresh.text = "Refresh"
-		refresh.tooltip_text = "Re-list the decks in the deck folder"
-		refresh.pressed.connect(_on_refresh_decks_pressed)
-		deck_row.add_child(refresh)
-		grid.add_child(_make_caption("Deck"))
-		grid.add_child(deck_row)
+		_sections._build_player_section(box)
 
 
-## Host / Join tabs. The active tab decides the "host" role of the
-## confirmed config; the fields themselves are informational until the
-## network layer arrives.
 func _build_connection_tabs(box: VBoxContainer) -> void:
-		_tab_container = TabContainer.new()
-		box.add_child(_tab_container)
-
-		var host_wrap := MarginContainer.new()
-		host_wrap.name = "Host"
-		host_wrap.add_theme_constant_override("margin_left", 8)
-		host_wrap.add_theme_constant_override("margin_top", 8)
-		host_wrap.add_theme_constant_override("margin_right", 8)
-		host_wrap.add_theme_constant_override("margin_bottom", 8)
-		_tab_container.add_child(host_wrap)
-		var host_grid := _make_grid()
-		host_wrap.add_child(host_grid)
-		_host_port_spin = _make_spin(1024.0, 65535.0, 1.0,
-						float(_get_int(KEY_HOST_PORT, DEFAULT_HOST_PORT)))
-		host_grid.add_child(_make_caption("Port"))
-		host_grid.add_child(_host_port_spin)
-		_room_password_edit = LineEdit.new()
-		_room_password_edit.custom_minimum_size = Vector2(150, 0)
-		_room_password_edit.tooltip_text = "Password guests must enter to join your room"
-		host_grid.add_child(_make_caption("Room password"))
-		host_grid.add_child(_room_password_edit)
-
-		var join_wrap := MarginContainer.new()
-		join_wrap.name = "Join"
-		join_wrap.add_theme_constant_override("margin_left", 8)
-		join_wrap.add_theme_constant_override("margin_top", 8)
-		join_wrap.add_theme_constant_override("margin_right", 8)
-		join_wrap.add_theme_constant_override("margin_bottom", 8)
-		_tab_container.add_child(join_wrap)
-		var join_grid := _make_grid()
-		join_wrap.add_child(join_grid)
-		_join_ip_edit = LineEdit.new()
-		_join_ip_edit.custom_minimum_size = Vector2(150, 0)
-		_join_ip_edit.tooltip_text = "Address of the server to connect to"
-		join_grid.add_child(_make_caption("Server IP"))
-		join_grid.add_child(_join_ip_edit)
-		_join_port_spin = _make_spin(1024.0, 65535.0, 1.0,
-						float(_get_int(KEY_JOIN_PORT, DEFAULT_JOIN_PORT)))
-		join_grid.add_child(_make_caption("Port"))
-		join_grid.add_child(_join_port_spin)
-
-		_style_tabs()
+		_sections._build_connection_tabs(box)
 
 
 func _build_rules_section(box: VBoxContainer) -> void:
-		_add_section_title(box, "Duel Rules")
-		var grid := _make_grid()
-		box.add_child(grid)
-
-		_mode_option = OptionButton.new()
-		for entry in C.MODE_LABELS:
-				_mode_option.add_item(str(entry[0]))
-				_mode_option.set_item_metadata(_mode_option.item_count - 1, str(entry[1]))
-		_mode_option.tooltip_text = "How the practice duel is laid out"
-		_mode_option.item_selected.connect(_on_mode_selected)
-		grid.add_child(_make_caption("Duel mode"))
-		grid.add_child(_mode_option)
-
-		_format_option = OptionButton.new()
-		for entry in FORMATS:
-				_format_option.add_item(str(entry[0]))
-				_format_option.set_item_metadata(_format_option.item_count - 1, str(entry[1]))
-		_format_option.tooltip_text = "Master rule version the duel follows"
-		grid.add_child(_make_caption("Format"))
-		grid.add_child(_format_option)
-
-		_lp_spin = _make_spin(1.0, 999999.0, 500.0, float(_get_int(KEY_LP, DEFAULT_LP)))
-		grid.add_child(_make_caption("Life points"))
-		grid.add_child(_lp_spin)
-
-		_hand_spin = _make_spin(0.0, 15.0, 1.0, float(_get_int(KEY_HAND, DEFAULT_HAND)))
-		grid.add_child(_make_caption("Starting hand"))
-		grid.add_child(_hand_spin)
-
-		_draw_spin = _make_spin(0.0, 15.0, 1.0, float(_get_int(KEY_DRAW, DEFAULT_DRAW)))
-		grid.add_child(_make_caption("Draw per turn"))
-		grid.add_child(_draw_spin)
-
-		_time_spin = _make_spin(0.0, 7200.0, 30.0, float(_get_int(KEY_TIME_LIMIT, DEFAULT_TIME_LIMIT)))
-		_time_spin.tooltip_text = "Per-player turn clock in seconds - 0 = no time limit. Running out finishes the duel with the time-up result."
-		grid.add_child(_make_caption("Turn timer (s)"))
-		grid.add_child(_time_spin)
-
-		_attack_first_check = CheckBox.new()
-		_attack_first_check.text = "First turn attack allowed"
-		grid.add_child(_attack_first_check)
-
-		_no_shuffle_check = CheckBox.new()
-		_no_shuffle_check.text = "No shuffle (test hands)"
-		grid.add_child(_no_shuffle_check)
-
-		# second deck row - tag: the partner's deck, self: the opponent
-		# side's deck (its own line under the grid, so it can show/hide
-		# without disturbing the grid's cell pairing)
-		_partner_deck_row = HBoxContainer.new()
-		_partner_deck_row.add_theme_constant_override("separation", 8)
-		_partner_deck_caption = Label.new()
-		_partner_deck_caption.text = "Partner deck"
-		_partner_deck_row.add_child(_partner_deck_caption)
-		_partner_deck_option = OptionButton.new()
-		_partner_deck_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_partner_deck_option.tooltip_text = "The tag partner's deck - " \
-						+ "both tag teams' second duelists play it"
-		_partner_deck_option.item_selected.connect(_on_second_deck_selected)
-		_partner_deck_row.add_child(_partner_deck_option)
-		_partner_deck_row.visible = false
-		box.add_child(_partner_deck_row)
-
-		_mode_note = Label.new()
-		_mode_note.add_theme_font_size_override("font_size", 12)
-		_mode_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_style_secondary_text(_mode_note)
-		box.add_child(_mode_note)
-
-		_offline_note = Label.new()
-		_offline_note.text = "Networking arrives in a later round - " \
-						+ "Start begins an offline practice duel."
-		_offline_note.add_theme_font_size_override("font_size", 12)
-		_offline_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_style_secondary_text(_offline_note)
-		box.add_child(_offline_note)
+		_sections._build_rules_section(box)
 
 
 func _build_button_row() -> HBoxContainer:
-		var row := HBoxContainer.new()
-		row.name = "ButtonRow"
-		row.alignment = BoxContainer.ALIGNMENT_END
-		row.add_theme_constant_override("separation", 8)
-		var cancel := Button.new()
-		cancel.text = "Cancel"
-		cancel.pressed.connect(_cancel)
-		row.add_child(cancel)
-		_start_button = Button.new()
-		_start_button.text = "Start Duel"
-		_start_button.pressed.connect(_on_start_pressed)
-		row.add_child(_start_button)
-		return row
+		return _sections._build_button_row()
 
 
 # ============================================================
