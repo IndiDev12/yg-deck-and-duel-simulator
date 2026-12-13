@@ -6,17 +6,17 @@
 #      questions.gd:78 aborted the popup and hung the duel)
 #   2. OPTION THUMBNAILS: the position-style prompt (image options)
 #      keeps the horizontal buttons row
-#   3. SELECT STRIP BAR: the card-picking popup is ONE thin HBox row
-#      ([title][thumbnail strip's scroll][count][Cancel][Confirm]),
-#      compact 96x140 thumbnails, the chrome PINNED (never scrolled
-#      away), the count / confirm gating live, and the whole bar dies
-#      with the mode switch (no leak into the next popup)
-#   4. DRAW TWO-PHASE: the drawn card lands past the row's RIGHT edge
-#      (no pre-reserved empty slot / placeholder), the old cards stay
-#      frozen during the flight, and the moment the flight completes
-#      the RECENTER runs - the row ends centered
-#   5. ADD TWO-PHASE: the same order for a move into the hand
-#      (phase-1 append right, phase-2 resort directly after)
+#   3. SELECT (ROUND 53): the card-picking popup is back to the
+#      CANONICAL layout - its OWN title in the header, full-size
+#      132x192 thumbnails (same size as every popup), the count +
+#      Cancel + Confirm in the FOOTER AT THE BOTTOM
+#   4. DRAW (ROUND 53): the hand displacement is REALTIME - the old
+#      cards glide to their new slots WHILE the drawn card flies in,
+#      the flight lands at the card's SOLVED slot (no append limbo,
+#      no pre-opened hole), and ONE resort pass runs right after - the
+#      row ends centered with every card at its solved slot
+#   5. ADD (ROUND 53): the same realtime two-phase order for a move
+#      into the hand
 #   6. SHUFFLE RESORT: the privacy resort gathers EVERY card onto the
 #      center pile BEFORE it deals (the deal never re-aims a card that
 #      is still flying to the pile - the position leak), and the row
@@ -60,11 +60,21 @@ func _ready() -> void:
                 print("[r52] FAIL: no view/popup")
                 get_tree().quit(1)
                 return
-        for _i in 120:
+        # ROUND 54: drain the paced timeline first (a live event racing
+        # the hand checks made the settle reads flaky)
+        var drained := 0.0
+        while drained < 30.0:
+                if scene._event_queue.is_empty() and not scene._timeline_active:
+                                drained += 1.0
+                else:
+                                drained = 0.0
                 await get_tree().process_frame
+                if drained >= 90.0:
+                                break
+        await _wait_hand_rest()
         _check_option_vbox()
         _check_option_thumbnails()
-        _check_select_strip_bar()
+        _check_select_canonical()
         await _wait_hand_rest()
         await _check_draw_two_phase()
         await _check_add_two_phase()
@@ -146,50 +156,51 @@ func _check_option_thumbnails() -> void:
         popup._close()
 
 
-## 3. the SELECT strip bar: one thin HBox row, pinned chrome, compact thumbs
-func _check_select_strip_bar() -> void:
+## 3. the SELECT popup: the CANONICAL layout (round 53) - its own
+##    title, full-size thumbnails, count + Cancel + Confirm at the BOTTOM
+func _check_select_canonical() -> void:
         var cards := []
         for i in 4:
                         cards.append({"code": 7902349, "con": 0,
                                         "loc": C.LOCATION_MZONE, "seq": i, "status": 0})
         popup.open_select(cards, 1, 2, true, {0: "Your"}, "Select cards")
-        _eq("select bar: the strip-bar mode is on", popup._strip_bar_mode, true)
-        var bar: Control = popup._row.get_meta("bar_root", null)
-        _eq("select bar: the ONE bar HBox exists", bar != null and bar is HBoxContainer, true)
-        if bar == null:
-                popup._close()
-                return
-        _eq("select bar: only the thumbnails scroll (the scroll rides INSIDE the bar)",
-                        popup._scroll.get_parent() == bar, true)
-        # [title][scroll][count][Cancel][Confirm] - the chrome is PINNED
-        _eq("select bar: the bar is one row (title, scroll, count, cancel, confirm)",
-                        bar.get_child_count() == 5, true)
+        _eq("select: opens", popup.visible, true)
+        _eq("select: its OWN title in the header",
+                        popup._title.text == "Select cards"
+                                        and popup._box.get_child(0).visible, true)
+        _eq("select: the entries render in the scroll strip",
+                        popup._scroll.get_parent() == popup._box
+                                        and popup._row.get_child_count() == 4, true)
+        _eq("select: the FOOTER is visible at the bottom",
+                        popup._footer.visible and popup._footer.get_parent() == popup._box, true)
+        _eq("select: the footer holds the count + Cancel + Confirm",
+                        popup._footer.get_child_count() == 3, true)
         var first_holder: Control = popup._row.get_child(0)
-        _eq("select bar: COMPACT 96x140 thumbnails (the thin bar)",
-                        first_holder.custom_minimum_size.x == DuelPopup.COMPACT_W
-                        and first_holder.custom_minimum_size.y == DuelPopup.COMPACT_H, true)
-        _eq("select bar: the scroll has a real width (no sliver popup)",
-                        popup._scroll.custom_minimum_size.x >= 192.0, true)
+        _eq("select: FULL-SIZE 132x192 thumbnails (same as other popups)",
+                        first_holder.custom_minimum_size.x == DuelPopup.ART_W
+                                        and first_holder.custom_minimum_size.y == DuelPopup.ART_H, true)
+        _eq("select: the confirm starts disabled", popup._confirm_btn.disabled, true)
+        _eq("select: the cancelable path shows the footer Cancel",
+                        popup._cancel_btn.visible, true)
         # the live count + confirm gating (one pick of min 1)
         popup._toggle(1)
-        var bar_count: Label = popup._row.get_meta("bar_count", null)
-        var bar_confirm: Button = popup._row.get_meta("bar_confirm", null)
-        _eq("select bar: the inline count updates",
-                        bar_count != null and bar_count.text != "", true)
-        _eq("select bar: the inline confirm wakes at the minimum",
-                        bar_confirm != null and not bar_confirm.disabled, true)
+        _eq("select: the footer count updates",
+                        popup._count_lbl.text != "", true)
+        _eq("select: the footer confirm wakes at the minimum",
+                        not popup._confirm_btn.disabled, true)
         popup._close()
-        # the bar dies with the mode switch - nothing leaks into the next popup
+        # the chrome resets with the mode switch - nothing leaks
         popup.show_yes_no("Proceed?", "")
-        _eq("select bar: the bar is gone after the mode switch",
-                        not popup._row.has_meta("bar_root"), true)
-        _eq("select bar: the scroll is back in the popup box",
-                        popup._scroll.get_parent() == popup._box, true)
+        _eq("select: the footer hides after the mode switch",
+                        not popup._footer.visible, true)
         popup._close()
 
 
-## 4. the DRAW: phase 1 appends right (old cards frozen, no reserved
-## slot), phase 2 re-centers the row the moment the deal completes
+## 4. the DRAW (ROUND 54 order): the FLIGHT ALONE first - the old
+##    cards stay STILL while the drawn card flies, the flight lands at
+##    the row's right-edge APPEND slot (no pre-opened hole), and ONE
+##    flat resort pass runs right after it completes (the row ends
+##    centered, every card at its solved slot)
 func _check_draw_two_phase() -> void:
         var state = scene.driver.state
         var hand0: Array = state.zones[0][C.LOCATION_HAND]
@@ -214,35 +225,40 @@ func _check_draw_two_phase() -> void:
                         "_cards": [card]}
         view._pending_hand_cards.erase(card)
         view.animate_draw(ev)
-        # mid-flight (~0.2s in): the OLD cards must not have moved - and
-        # no empty slot ever opened inside the row (the new card flies to
-        # a slot PAST the right edge, so the resting row is untouched)
-        for _i in 13:
-                await get_tree().process_frame
-        var frozen := true
+        # mid-flight (~0.2s in): the OLD cards are STILL (ROUND 54 - the
+        # flight is alone; the resort follows only after it completes) and
+        # the flight aims at the row's right-edge APPEND slot
+        await get_tree().create_timer(0.2).timeout
+        var gliding := 0
         for old_card in before:
                 var v: DuelCardView = view._views.get(old_card, null)
-                if v == null or (before[old_card] as Vector3).distance_to(v.position) > 0.01:
-                                frozen = false
-        _eq("draw: old cards frozen during the deal (no reserved slot)", frozen, true)
+                if v != null and v.is_animating():
+                                gliding += 1
+        _eq("draw: the old cards stay STILL during the flight", gliding, 0)
         var nv: DuelCardView = view._views.get(card, null)
         var max_old_x := -INF
         for old_card in before:
-                var v2: DuelCardView = view._views.get(old_card, null)
-                if v2 != null:
-                                max_old_x = maxf(max_old_x, v2.position.x)
-        _eq("draw: the new card flies PAST the right edge",
-                        nv != null and nv.position.x > max_old_x, true)
-        # the flight completes -> the RECENTER runs directly after
+                var v0: DuelCardView = view._views.get(old_card, null)
+                if v0 != null:
+                                max_old_x = maxf(max_old_x, v0.position.x)
+        _eq("draw: the flight aims at the row's right-edge APPEND slot",
+                        nv != null and nv.tween_target().x > max_old_x - 0.02, true)
+        # the flight completes -> the ONE resort pass runs directly after
         for _i in 75:
                 await get_tree().process_frame
-        var moved := false
-        for old_card in before:
-                var v3: DuelCardView = view._views.get(old_card, null)
-                if v3 != null and (before[old_card] as Vector3).distance_to(v3.position) > 0.02:
-                                moved = true
-        _eq("draw: the recenter ran right after the deal (phase 2)", moved, true)
         _eq("draw: the row ends CENTERED", _row_centered(0), true)
+        # every hand card rests exactly at its solved slot (the resort
+        # completed; no hole, no straggler, no repeated movement)
+        var settled := true
+        for i in hand0.size():
+                var c2 = hand0[i]
+                var v2: DuelCardView = view._views.get(c2, null)
+                if v2 == null or v2.is_animating():
+                                settled = false
+                                continue
+                if v2.position.distance_to(view._hand_slot_at(0, i, hand0.size())) > 0.02:
+                                settled = false
+        _eq("draw: every card rests at its solved slot (ONE resort, done)", settled, true)
         # cleanup
         hand0.erase(card)
         deck.append(card)
@@ -253,7 +269,9 @@ func _check_draw_two_phase() -> void:
                 view._views.erase(card)
 
 
-## 5. the ADD (a move into the hand): the same two-phase order
+## 5. the ADD (a move into the hand): the ROUND 54 order - the flight
+##    ALONE first (the other cards stay still, the flight lands at the
+##    row's right-edge append slot), one flat resort pass right after
 func _check_add_two_phase() -> void:
         var state = scene.driver.state
         var hand0: Array = state.zones[0][C.LOCATION_HAND]
@@ -280,23 +298,27 @@ func _check_add_two_phase() -> void:
                         "reason": 0, "_card": card}
         view._pending_hand_cards.erase(card)
         view.animate_move(ev)
-        for _i in 13:
-                await get_tree().process_frame
-        var frozen := true
+        # mid-flight: the OTHER cards are STILL (the flight is alone)
+        await get_tree().create_timer(0.2).timeout
+        var gliding := 0
         for old_card in before:
                 var v: DuelCardView = view._views.get(old_card, null)
-                if v == null or (before[old_card] as Vector3).distance_to(v.position) > 0.01:
-                                frozen = false
-        _eq("add: old cards frozen while the card flies (phase 1)", frozen, true)
-        for _i in 80:
-                await get_tree().process_frame
-        var moved := false
-        for old_card in before:
-                var v2: DuelCardView = view._views.get(old_card, null)
-                if v2 != null and (before[old_card] as Vector3).distance_to(v2.position) > 0.02:
-                                moved = true
-        _eq("add: the resort glide ran (phase 2)", moved, true)
+                if v != null and v.is_animating():
+                                gliding += 1
+        _eq("add: the other cards stay STILL during the arrival flight",
+                        gliding, 0)
+        await get_tree().create_timer(0.9).timeout
         _eq("add: the row ends CENTERED", _row_centered(0), true)
+        var settled := true
+        for i in hand0.size():
+                var c2 = hand0[i]
+                var v2: DuelCardView = view._views.get(c2, null)
+                if v2 == null or v2.is_animating():
+                                settled = false
+                                continue
+                if v2.position.distance_to(view._hand_slot_at(0, i, hand0.size())) > 0.02:
+                                settled = false
+        _eq("add: every card rests at its solved slot (ONE resort, done)", settled, true)
         # cleanup
         hand0.erase(card)
         deck.append(card)
@@ -327,8 +349,9 @@ func _check_shuffle_resort() -> void:
         # late in the GATHER / into the HOLD (t = 0.40s: gather ends at
         # 0.26 + 0.02*(n-1), the deal starts 0.12 later): every card must
         # be ON the center pile - none already dealt out to its slot
-        for _i in 24:
-                await get_tree().process_frame
+        # (ROUND 54: wall-clock timers - frame counts broke at the
+        # headless runner's real frame rate)
+        await get_tree().create_timer(0.40).timeout
         var any_dealt_early := false
         for card in hand0:
                 var v: DuelCardView = view._views.get(card, null)
@@ -340,8 +363,7 @@ func _check_shuffle_resort() -> void:
                         not any_dealt_early, true)
         # let the deal finish, then the row must be centered with every
         # card at a DISTINCT slot by its order
-        for _i in 110:
-                await get_tree().process_frame
+        await get_tree().create_timer(1.4).timeout
         _eq("shuffle: the row ends CENTERED", _row_centered(0), true)
         var xs: Array = []
         for i in hand0.size():

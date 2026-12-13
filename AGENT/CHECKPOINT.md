@@ -6,7 +6,163 @@ it describes.
 
 ## Current state
 
-Round 50 delivered - THE MODULARIZATION round (the owner's "divide large
+Round 55 delivered - THE FLIGHT-GROUP LEDGER + THE TRUE CONSOLE RECT +
+THE POSE TRANSITIONS + THE RESOLVE BEAT (the owner's seventh follow-up
+list, golden rule: "ORDER IN ANIMATION IS MATTER ... ORDER NOT BY
+ANIMATION OF SINGLE CARD BUT BY A TWEEN ANIMATED GROUP. FLEXIBILITY AND
+REALISTIC MOVEMNTS OF CARDS MATTER TOO"):
+
+0. THE TOP-LEFT BARS FIXED: the phase console's projected rect was
+   built with `Rect2().expand(corner)` - an EMPTY Rect2 expands from
+   the pane ORIGIN (0,0), so the "console rect" ran (0,0)-(max_x,
+   max_y) and every board-pick bar centered on that origin-including
+   rect - the owner's "currently it alwayes at top left". The rect is
+   the strip's own corner MIN/MAX now (screen_map), so the zone-pick
+   bar / the attack-target status / the unselect bar overlay the REAL
+   projected console strip and follow it through view-dimension
+   changes (R32).
+1. THE HAND STATE MACHINE (the rebuild the owner asked for: "u may
+   rebuild it based on card states in relation to action and hand
+   states..remember the RULEs of hand cards layout design"): the
+   ARRIVAL FLIGHT-GROUP LEDGER in hand_animator. Every arrival flight
+   registers into its row's ONE tween-animated GROUP; the ONE flat
+   strictly-horizontal resort pass is scheduled per GROUP - it runs
+   when the group's LAST flight lands and is HELD while the row still
+   has queued (pending) arrivals (deadline-guarded 1.6 s, flushed at
+   the drain). Per-card states PENDING / FLYING / LANDED / SETTLED /
+   REVEALED, hand states STEADY / DEALING / RESORTING (R31).
+2. ONE RESORT PER BATCH (the "repeating for 3 times" root cause): the
+   old code deferred ONE recenter PER ARRIVAL - a draw + an add in one
+   batch, or two adds, ran two-three back-to-back passes (each
+   re-solved for a growing presented count and shifted the row
+   again). The ledger merges every arrival of the window into ONE
+   group pass (verified: two arrivals -> every old card takes exactly
+   ONE glide across the whole window, the turn-draw MERGED into the
+   same group when its event raced the window).
+3. THE LAYOUT GROUP DISCIPLINE: while a group is active NO layout
+   path re-solves the row or displaces the resting cards - the old
+   `inflight` gate exempted INSTANT layouts (pane resize / camera
+   drift / perspective swing), so a drift mid-arrival re-solved the
+   row for the presented count and SNAPPED the whole row (the
+   parallel-displacement pattern the owner kept seeing). Now every
+   layout trigger keeps the current solve during the window, the
+   flights re-aim at the row's CURRENT append edge
+   (arrival_append_target), and a laid card with NO solved slot keeps
+   its position (never a bogus marker read on the reversed far row).
+4. THE SHUFFLE DEAL-OUT IS PRESENTED-ONLY: resort_hand's phase-C timer
+   solved markers for the RAW hand size and dealt by the RAW state
+   index - a pending (queued-but-unplayed) arrival interleaved in the
+   state hand opened an empty HOLE at its marker AND shifted every
+   later presented card onto the WRONG marker (a left-to-right ORDER
+   break). The deal-out maps by the presented list now (presented
+   count + presented index, viewless presented cards keep their
+   slots).
+5. THE POSE TRANSITIONS (the owner: "based on card transition states,
+   u may add transition animations, like card flip animation, change
+   position..for relatic movements"): a field card NEVER snaps its new
+   pose on a paced refresh - refresh_card computes the destination
+   pose (DuelCardView.pose_rotation_for, the compute-only arm of
+   apply_pose) and the tween SLERPS the card into it together with
+   the position glide: a turn beyond ~11 degrees is a visible FLIP
+   (0.38 s), a plain slide keeps the 0.22 glide; a paced MOVE's
+   flight slerps into the DESTINATION zone's pose instead of
+   teleport-posing at spawn (a SET spell flying from the hand turns
+   cover-up mid-air) (R33).
+6. THE RESOLVE BEAT (the "still immediate" root cause): the round-53
+   gate only held a resolve move while the activation echo was STILL
+   ON SCREEN - a long chain (or the animations toggle off, or the echo
+   ended before the paced playback reached the MOVE) let the spell
+   leave the instant the move played. The gate is two-layered now
+   (event_players._resolve_move_wait): the playing echo is waited out
+   FIRST (unchanged); with NO animation on screen an EFFECT-sent
+   field->grave/banish move holds RESOLVE_BEAT (0.35 s) before the
+   flight - never immediate. Battle destroys / cost sends / Instant
+   playback / fast-forward stay immediate by design; the timeline
+   hold covers the beat (anim_wait) (R34).
+7. VERIFICATION: tests/r55_ui_check (24 checks - the true console
+   rect + the NOT-top-left bar + the resize follow, the multi-arrival
+   ONE-pass + the queued-hold + the left-to-right order, the field
+   flip transitions (attack->defense animates the yaw clockwise, the
+   face-down turn animates, both complete), the resolve-beat /
+   echo-wait / battle-immediate / Instant-skip matrix, the idempotent
+   pass + the drain flush) - PASS; r54_ui_check (21) - PASS;
+   r52_ui_check (29) - PASS; r48_ui_check back at its HEAD baseline
+   (the 2 reveal failures are cdb-dependent, byte-identical at HEAD);
+   TestDuel MIRROR DESYNCS 0 PASS; popup_standalone / the r50 smoke
+   set - PASS; r55_diag (a frame-traced natural duel) - 0 order
+   violations, the opening deal + the turn draw each read as ONE
+   flight window + ONE flat pass, the row ends centered.
+
+Round 54 delivered - THE FLIGHT-FIRST HAND FLOW + the INSPECTOR
+POPUP + the CONSOLE-ANCHORED BARS (the owner's sixth follow-up list):
+
+0. THE ROOT CAUSE OF "the card is drawn before the draw phase, then it
+   disappears and drawn again": recenter_hand touched a PENDING hand
+   card that carried a LEFTOVER view from its previous zone (the drawn
+   card's DECK-STACK view) - the resort glided it out of the deck pile
+   into its hand slot BEFORE its MSG_DRAW played, and animate_deal_from
+   then SNAPPED the moved view back to the deck for the deal. THE
+   RULE now: every hand loop skips pending cards BY THE CARD, never by
+   "has no view" (recenter_hand / resort_hand's gather / the per-frame
+   rotation loop / _focusable_views / animate_move's exit gap-close);
+   the view lookup alone was never a safe pending gate.
+1. THE ROOT CAUSE OF "black meshes / empty space in their places
+   before these actually drawn/added": every marker solve used the RAW
+   hand size - pending arrivals included - so the opening MSG_DRAW
+   solved the row for 6 while dealing 5 and the 6th slot sat OPEN for
+   seconds. THE RULE now: the row solves for the PRESENTED cards only
+   (presented_hand_cards / presented_hand_index in hand_animator; the
+   presented count drives recenter_hand, resort_hand, animate_move's
+   exit path, refresh_card and the marker re-solves).
+2. THE OWNER'S ORDER RESTORED: "adding card to the hand at right
+   first, then after completing that animation the next animation
+   directly is resorting hand cards". animate_draw / animate_move land
+   the flight at the row's RIGHT-edge APPEND slot (append_hand_slot -
+   the row KEEPS its current solve while the card flies, the old cards
+   stay STILL), and ONE flat strictly-horizontal resort pass
+   (recenter_hand) runs the moment the LAST flight completes
+   (defer_flight_done). retarget_flight's arc is 0 now (the mid-flight
+   re-aim hop was the "vertical shaking"); recenter treats a
+   FINISHED-but-still-valid tween by its POSITION, so the just-landed
+   card takes a fresh flat glide instead of a retarget hop.
+3. THE INSPECTOR POPUP: duel_popup.gd is @tool with @export control
+   properties - the Mode enum (dropdown), the collapse switch, the
+   card-cover texture and the editor-preview group - and a live
+   _editor_preview() that renders the selected mode through the REAL
+   chrome builders with placeholder cover thumbnails (WYSIWYG in the
+   editor; the runtime flow is unchanged - "accessible as custom
+   control properties in godot engine's inspector, not just in
+   scripts"). entries.gd's cover fallback honors the exported
+   cover_texture when the loader hands out its default cover.
+4. THE CONSOLE-ANCHORED BARS: the thin board-pick bars (MODE_PICK_STATUS
+   - the zone-picking bar, the attack-target pick status, the unselect
+   bar) OVERLAY the 3D phase console's projected strip
+   (screen_map.phase_console_pane_rect <- duel_scene's
+   _popup_console_rect <- the popup's console_anchor Callable) and
+   FOLLOW it on pane resizes (popup layout._on_pane_resized) and
+   perspective swings (event_players._on_board_tag); the count updates
+   re-place the bar; no anchor -> the centered fallback.
+   VERIFICATION: tests/r54_ui_check (21 checks - the flight-first
+   order, the still-old-cards, the append-slot aim, the strictly
+   horizontal single-pass resort, the pending never-pre-placed, the no
+   hole solve, the inspector properties, the console anchor + the
+   resize follow) - PASS; r52_ui_check rewritten to the ROUND 54 order
+   (29 checks) - PASS; r48_ui_check's stale realtime expectations
+   retired + its frame-count waits (broken at the headless runner's
+   real fps) replaced with wall-clock timers - back to its HEAD
+   baseline (the 2 environmental reveal failures are cdb-dependent and
+   fail identically at HEAD); TestDuel / state_mirror_check /
+   popup_standalone_check / the r50 smoke set - PASS; history_finish /
+   ritual_unselect / battle_effect / cost_cause / activation /
+   response_popup fail IDENTICALLY at HEAD (the sandbox cdb lacks the
+   decks' scripts - environmental, not code).
+
+Round 53 delivered - the popup chrome moved into the reusable TSCN, the
+hand-arrival flow became the realtime-displacement design (one flat
+resort, no hops, no pop-ins), MSG_SELECT_CARD returned to the canonical
+layout and the resolve-move waits out the effect animation (see the
+Round 53 section below). Before that, Round 50 delivered THE
+MODULARIZATION round (the owner's "divide large
 code files" order): every GDScript over ~800 lines is split into
 single-responsibility modules inside folder groups, ZERO behavior change.
 The ceiling held: the largest script in gdscripts/ is now duel_scene.gd
@@ -2132,6 +2288,535 @@ headline behaviors (the strip bar / the OPTION vbox) shipped broken.
     size / pinned chrome / count gating / mode-switch cleanup, the
     draw + add two-phase order with the centered-row invariant, the
     shuffle pile-forms-before-deal check).
+
+## Round 53 - the popup TSCN + realtime hand displacement + resolve-move timing
+
+The owner's seventh follow-up list. Everything here was delivered in the
+same change; the r48/r52 probes were updated to the new semantics.
+
+1. THE RUNTIME ERROR AT modes.gd:42 IS DEAD FOR GOOD: the popup's mode
+   switch used to assign `custom_maximum_size` on the SCROLL - a
+   property ScrollContainer DOES NOT HAVE ("Invalid assignment of
+   property or key 'custom_maximum_size' ... on a base object of type
+   'ScrollContainer'" aborted every mode switch, including
+   show_place_bar -> the MSG_SELECT_PLACE flow). The dead assignment
+   (round 52 had commented it out) is removed with a note: the
+   `custom_minimum_size` reset alone IS the neutral chrome.
+2. THE REUSABLE POPUP IS NOW A REAL TSCN: the canonical chrome lives in
+   `scenes/reusable_components/DuelPopup.tscn` as an editor-visible
+   node tree (Chrome/Box: Header[Title, PassButton, Chevron],
+   CollapseBar, BarRow[BarTitle, BarMsg, BarConfirm], Scroll[Row],
+   List, Actions, NoteBox>NoteMargin>Note, Footer[CountLabel,
+   CancelButton, ConfirmButton]). `duel_popup.gd` FETCHES and wires the
+   slots; it does not build them. The duel scene and the popup tests
+   INSTANCE the scene (preload().instantiate()) - the old
+   `DuelPopup.new()` call sites (scene + popup_standalone_check +
+   r47_ui_check) all switched. Modes (the Mode enum per message
+   family), the collapseability switch (allow_collapse) and the
+   cover-fallback thumbnails (every thumbnail slot renders the themed
+   cover when art is missing) are unchanged - R25 keeps holding.
+3. MSG_SELECT_CARD (15) IS BACK TO THE CANONICAL LAYOUT: the round-51/52
+   one-row strip bar (inline compact title, 96x140 thumbnails, Cancel +
+   Confirm BESIDE the strip) is retired. The SELECT popup again has its
+   OWN TITLE in the header, the SAME FULL-SIZE 132x192 thumbnails every
+   other popup uses, and the running count + Cancel + Confirm in the
+   FOOTER AT THE BOTTOM (owner: "confirmation button should be bottom of
+   this popup not beside the card thumbnails selection box, and lost its
+   own title"). The strip-bar state (`_strip_bar_mode`), the bar metas,
+   the COMPACT consts and their branches are deleted everywhere
+   (modes / card_lists / pick_state / entries / layout).
+4. THE PLACE / UNSELECT BARS ARE ONE FLAT HBOX: "popups of picking field
+   cards even thinner, all its items in hbox and centered to view,
+   should be even no sub-vbox" - BarRow is now [BarTitle][BarMsg]
+   [BarConfirm] side by side, centered (the old two-label sub-VBox made
+   the bar two lines tall). update_place_count / update_unselect_bar
+   keep their title/count behavior.
+5. HAND ARRIVALS DISPLACE THE HAND IN REALTIME (the flow rewrite,
+   board_sync.animate_draw / animate_move + hand_animator.recenter_hand):
+   - the row re-solves for the NEW count the MOMENT the arrival event
+     plays and every OLD card GLIDES to its new slot IN PARALLEL with
+     the arrival flight - the same flat, unstaggered motion the EXIT
+     path always had ("it works corrctly when a card move out from
+     hand"; the old append design froze the old cards until the flight
+     landed - "the hand doesnt update realtime but after animation
+     finishes");
+   - the arrival flight lands at the card's SOLVED slot (the right end
+     of the re-solved row) - the space the parallel glide opens is
+     exactly where the card arrives, so no pre-reserved empty hole sits
+     open and no append limbo waits past the edge ("black meshes or
+     empty space in their places before these actually drawn/added",
+     "adding card to the hand at right first");
+   - the moment the LAST arrival flight completes, ONE resort pass
+     (recenter_hand) runs directly after - it is IDEMPOTENT (only cards
+     OFF their solved slot get a tween) and FLAT (no arc, no stagger),
+     so the resort happens exactly once and nothing bounces
+     ("resorting hand cards animation should be for once, but it is
+     repeating for 3 times or so").
+6. THE END-OF-DEAL VERTICAL SHAKE IS DEAD: two causes, both removed.
+   (a) recenter_hand re-aimed the JUST-COMPLETED deal flight - its
+   finish callback runs while the tween still reports valid, so the
+   unconditional retarget killed it for a fresh 0.25-arc tween that
+   HOPPED the card mid-air ("last drawn card make vertical shaking at
+   the end of the animation"); a flight whose destination already IS
+   the right slot is now left alone. (b) retarget_flight's arc dropped
+   0.25 -> 0.05: every mid-flight re-aim (camera refits, drift relayouts)
+   is a near-flat course correction, never a hop.
+7. NO PRE-PLACED HAND VIEWS, EVER: `_ensure_view` refuses a view for a
+   hand card whose presentation event has not played (pending /
+   timeline-ahead), whatever asked - the structural kill of the
+   "drawn before the draw phase, then it disappears and is drawn again"
+   first-turn pop-in (the deal reused the pre-placed view and
+   teleported it back to the deck). The layout catch-up at the drain
+   remains the only path that places a never-animated card, and it runs
+   with an empty queue.
+8. A SPELL / TRAP LEAVING THE FIELD WAITS FOR THE EFFECT ANIMATION: a
+   MSG_MOVE from the monster / spell zone to the grave / banished pile
+   (the resolve move - a normal spell finishing, "Pot of Greed"
+   drawing out) now WAITS for the embedded anim view's activation /
+   summon echo to finish before the flight plays (event_players.
+   _play_move_event, bounded 2 s, skipped at Instant speed and at
+   fast-forward replay speeds). The event hold adds the anim's real
+   remaining time AFTER the playback-speed factor (the anim view never
+   speeds up) - the owner: "should be spell/trap move from field or
+   whereever its place to wherever (mostly like sending to grave after
+   resolve) only after effect and animation resolved..not immedetly".
+   The anim view tracks its length (DuelAnimView.remaining_time).
+9. THE EVENT HOLDS match the new flow: the DRAW hold covers the
+   staggered deal + the one flat resort pass; the move-into-hand hold
+   likewise (the old stagger terms for the retired staggered recenter
+   are gone).
+10. Verification: `tests/r48_ui_check.tscn` + `tests/r52_ui_check.tscn`
+    re-based on the round-53 semantics (realtime displacement mid-flight,
+    the solved-slot flight target, every card resting at its solved slot,
+    the canonical SELECT chrome, the flat place bar); the structural
+    tscn / chrome-fetch cross-check ran clean; all 159 .gd files parse
+    (gdtoolkit 4).
+
+## Round 59 - the ordered playback rebuild (await-completed events,
+## append-first hand arrivals, once-only settles, effect-only thumbnails,
+## all popups visible)
+
+The owner's ninth follow-up list ("FOOOOOOOCUS" - the racing report).
+Everything here was delivered in the same change.
+
+1. THE RACING REBUILD (the most important): `play_event_gated` now
+   AWAITS every in-flight card tween of the event's tween-animated
+   group (`view.any_card_flight_alive()` - deals, arcs, pose
+   transitions AND the hand's settle wave itself) before the event
+   counts as finished - the timeline can never pop the next event
+   into a running one, no tween cancellations between events, no
+   result visible ahead of its own animation ("activate a spell that
+   RESOLVES, then ANIMATION OF EFFECT that sends cards to grave, then
+   Draw cards" is now a strictly ordered series). Instant playback and
+   fast-forward replays skip the wait by design; the wait is bounded
+   at 5 s and the stuck-flight watchdog (4 s) still snaps a wedged
+   flight. The `_event_hold` values became pure PACING beats (the
+   await covers the real animation time; ATTACK/BATTLE/SHUFFLE keep
+   their vfx-coverage holds).
+2. APPEND-FIRST HAND ARRIVALS ("add card to hand, then reveal it, then
+   after confirm that is revealed resorting the hand"): draws and
+   moves-into-the-hand fly STRAIGHT to their APPEND slots at the row's
+   CURRENT player-right edge (hand_animator.append_batch_slot) - NO row
+   re-solve runs while they fly (the resting cards keep their slots, no
+   marker hole ever opens ahead of the arrival, the add is never
+   pre-revealed). The group's completion runs the ONE settle - the
+   single resort wave.
+3. ONCE-ONLY SETTLES: a symmetric DEPARTURE ledger joins the arrival
+   ledger; both feed the ONE gate `_settle_hand_row` (holds while the
+   side still has queued unplayed hand events OR an active flight
+   group). The wave fires exactly once per hand change - the
+   "resorting looped 2, 3, even 4 times" class died (no per-event
+   eager solves remain; `solve_hand_row` is RETIRED).
+4. THE WIDTH-FOLLOW IS NEVER TWEENED: the viewport-resize handler and
+   the per-frame camera-depth drift pass run `_layout_hands(true)`
+   (INSTANT) again - resting cards snap to the re-solved squeeze
+   budget in realtime ("should not be related by tween nor animation
+   ever .. original repo of this repo didnt goet that problem"); an
+   active group holds the row's shape (the rigid marker ride) and its
+   settle re-solves at the CURRENT width.
+5. EFFECT-ONLY THUMBNAILS, PROMPT-GATED: `_action_card_art` reads only
+   (a) the prompt's own code on the EFFECT-QUESTION kinds (YESNO /
+   EFFECTYN / OPTION) and (b) a MID-RESOLUTION question (the live
+   chain non-empty - the last link's card). A regular tribute /
+   material / hand-limit discard / attack-target / activation-set zone
+   pick shows NO thumbnail; the `_effect_card_code` tracker is RETIRED
+   (no stale "last activated card" can leak into a regular prompt).
+6. ALL POPUPS VISIBLE: the round-58 exact-count board-pick suppression
+   and the round-48 unselect exact-count suppression are both RETIRED
+   - a regular tribute summon of 2 and a hand-limit discard show their
+   thin pick-status / unselect bars again ("popup of hand limit not
+   shown..let all popups visible, even regular tribute summons"); the
+   glow + exact-count auto-confirm stay.
+7. BAR TOOLTIPS ACTUALLY WORK: the trimmable BarTitle / BarMsg labels
+   take the mouse (MOUSE_FILTER_PASS) - a Label's default IGNORE is
+   why the hover tooltip (the full untrimmed text) never showed.
+8. `custom_maximum_size`: confirmed DEAD everywhere (the owner's error
+   message matched the round-57 build; round 58 already removed the
+   last live use - the new zip is verified clean of any live
+   reference).
+
+## Round 60 - the parallel realtime hand layout system (one
+## tween-animated group per hand event; arrivals and departures solve
+## in the same instant their own flights run; once-only by construction)
+
+The owner's tenth follow-up list (the hand-animation rebuild order:
+"SHOULD BE DRAWING AND ARRANGEMENT AND UPDATING LAYOUT OF HAND CARDS IN
+PARALLEL IN REALTIME AT SAME TIME FOR ANY EVENT THAT CHANGE LAYOUT OF
+HAND CARDS, BUT SHOULD TOO CONSIDER THAT NOT CONFLICT NOR RACING
+AGAIN"; the resort-after-reveal order; and the 2/3/4x resort loops in
+effect-activated-from-hand cases). Everything here was delivered in
+the same change.
+
+1. THE PARALLEL REALTIME ARRIVAL SOLVE
+   (hand_animator.parallel_arrival_solve): the round-59 APPEND-FIRST
+   flow is RETIRED on the normal path - when a draw / add event plays,
+   the row re-solves its markers for the NEW presented count THE
+   INSTANT the batch's deals start, every OTHER presented card GLIDES
+   flat (0.26 s, unstaggered, strictly horizontal) to its shifted slot
+   IN THE SAME INSTANT the deals fly, and each deal flies STRAIGHT to
+   its FINAL solved slot (its presented index's marker). ONE
+   tween-animated group per event: the drawing and the arrangement
+   run together, in realtime - never a deferred post-landing wave.
+2. NO POST-LANDING WAVE, EVER: because the arrivals land at their FINAL
+   solved slots, the group's completion settle (`_settle_hand_row` ->
+   `recenter_hand`) is now a gated IDEMPOTENT no-op (it only ever
+   nudges a stray left by a resize race). The reveal (the flight's
+   rotation slerp for own-side draws / the confirm flip that follows
+   as its own event) always plays on the ALREADY-arranged row: "add
+   card to hand, then reveal it" holds, and NOTHING re-solves during
+   or after the reveal.
+3. THE PARALLEL DEPARTURE CLOSE
+   (hand_animator.parallel_departure_close), the symmetric rule for
+   ANY event that changes the hand's layout: the leaver's own outbound
+   flight and the row's gap-closing glide start in the SAME INSTANT
+   (a summon, a set, an effect moving a hand monster to the spell
+   zone, a hand-limit discard, a send back to the deck). The
+   round-59 land-then-settle two-phase read is gone.
+4. ONE WAVE PER DEPARTURE GROUP (the 2/3/4x loop killer): a QUEUED
+   departure group (multiple hand-leaving moves in one batch - a
+   tribute batch, a multi-card cost, a pendulum summon) HOLDS the
+   row's shape while any leaver's event is still queued; the LAST
+   leaver's own flight-start close serves the whole group in ONE
+   wave - never an eager close into a still-sitting leaver's slot,
+   never one wave per leaver, never a second wave from a follow-up
+   event ("LOOPED ABOUT 2,3 OR EVEN 4 TIMES .. SHOULD BE ONCE ONLY").
+5. THE MIXED CASE (an arrival while departures are still QUEUED): the
+   arrival solves NOTHING (an eager solve would compress the row INTO
+   the still-sitting leavers) - it lands at the row's append edge
+   (append_batch_slot, now the HELD-ROW edge slotter) and the LAST
+   leaver's close pulls the whole row - arrivals included - in ONE
+   wave.
+6. CONFLICT RULES KEPT: pending arrivals never open marker holes; a
+   ledger member mid-flight is never re-aimed; the generic layout
+   passes (resize / camera drift / drain) hold an active group's
+   shape and re-aim rigidly (the width-follow stays INSTANT, never
+   tweened); the gated playback still awaits every in-flight tween
+   before the next event pops (round 59), so group solves never
+   overlap and nothing cancels anything.
+7. PROBES: r54_ui_check (draw/add = PARALLEL glides + FINAL-slot
+   landings) and r55_ui_check (per-event ONE glide, queued arrivals
+   never move the row, sessions frozen after the group lands) were
+   updated to the round-60 invariants; new r60_hand_parallel_check
+   covers (a) the departure = one parallel wave + frozen sessions
+   through settle/flush/recenter, (b) the departure GROUP hold ->
+   ONE close, (c) add -> reveal with nothing re-solving during or
+   after the flip, (d) the mixed-case hold.
+
+## Round 61 - the add->land->reveal->settle arrival pipeline + the
+## per-card tween-completion pile lists (the hand-and-deck tweening
+## deep-check the owner ordered)
+
+The owner's eleventh follow-up list ("check tweening and the resorting
+mechanism of hand and deck themselves"; "DUEL CARD LISTS LIKE DECK,
+HAND, GRAVE, BAANIISH, EXTRA DECK AND FIELDS MUST BE REALTIME,
+SEQUANCED, SYSTEMATED WITH EVENTS AND ANIMATION TWEENS, IN REALASTIC
+MANNER OF INDIVIDUAL CARDS"; the still-looping resort in the
+hand-to-spell effect-card cases: passcodes 38775407 / 74169516 /
+01164211 / 63947968 / 37552929 - the "place itself in the Spell & Trap
+Zone as a face-up Continuous Spell from the hand" Millennium cards).
+
+1. THE ARRIVAL PHASE PIPELINE (hand_animator.register_hand_arrival ->
+   arrival_landed -> arrival_flight_done): an arrival into a hand is a
+   strictly ordered PHASE sequence riding the card's own
+   flight-completion promise (defer_flight_done), never timers:
+   ADD (the COVERED deal / arc + the row's parallel arrangement solve,
+   one tween-animated group) -> LAND (the flight completes) -> REVEAL
+   (the card's OWN 180-degree in-place flip onto _hand_rest_rotation -
+   the distinct, visible reveal; the flight lands at the COVERED row
+   rest first, so the face never pops on at the add: the old
+   `note_face` at flight START is what made the owner read "reveal the
+   added card at same time where it added") -> SETTLE (the ONE resort
+   pass runs when the LAST member's reveal is CONFIRMED done: "add
+   card to hand, then reveal it, then after confirm that is revealed
+   resorting the hand"). Hidden arrivals (the far side's hand) land at
+   their covered rest and skip straight to the settle. The arrival
+   stays in the ledger THROUGH its flip, so the paced timeline's
+   await-completed gate covers the reveal too (the next event can
+   never cut a flip mid-turn).
+2. THE BLACKOUT RULE (board_sync): the render FACE carries through a
+   flight. Turning a face ON at take-off is safe; turning one OFF is
+   DEFERRED to the flight's own completion - the old take-off
+   `note_face(false)` hid the front quad while the card still stood at
+   its face-up hand pose, both quads back-face culled, and every
+   hand->deck return "blackout and disappear"ed until the slerp turned
+   it past edge-on. Hand->pile returns now visibly TURN over into the
+   pile (the art leads, the cover takes over past edge-on) and land
+   face-down at their own completion; SETs / face-down turns through
+   refresh_card get the same deferral.
+3. THE PER-CARD PILE-FLIGHT LEDGER (board_sync.register_pile_flight /
+   _pile_flight_arrived / pile_inflight_to + view._pile_flights): the
+   pile VIEW lists (badge counts, stack heights, pile-top
+   interactivity) gain a card when the card's OWN tween lands - never
+   at its event's take-off: "when its own tween ... is finished as
+   returned to deck, it is removed from hand cards list and added to
+   deck list", PER CARD, "regardless other cards in same animation of
+   event". `_update_pile_badges` / `_mark_pile` read the state size
+   minus the in-flight ledger (source piles already lost the card at
+   take-off - the state dropped it and the card visibly lifts off);
+   each completion releases its own hold, re-stacks the pile's shifted
+   slots (short glides) and refreshes the badges. Superseded / dead
+   entries are guarded (a re-registered card flips at its LATEST
+   destination only; freed views are swept).
+4. THE PHANTOM-APPEND LOOP KILL (hand_animator): _hand_slot_at's
+   append-past-the-edge fallback (_append_hand_marker) is RETIRED - a
+   target READ used to APPEND a marker past the solved edge, the next
+   _refresh_hand_markers killed it, and the row's slot targets shifted
+   between two solving passes: every later pass glided the cards again
+   and read as ANOTHER "resort" wave (the 2/3/4x class). Target reads
+   are PURE now (_hand_slot_at clamps; _hand_marker_x clamps to the
+   solved edge marker) - only the solving passes maintain markers, so
+   every repeated pass (settle / flush / drain / recenter) computes
+   the SAME targets and is a visible no-op. The Millennium
+   hand-to-spell flow (CHAINING from the hand -> resolve -> MOVE hand
+   -> SZONE -> SET/POS_CHANGE) therefore reads: ONE parallel close at
+   the leaver's take-off, then NOTHING - the loop is dead by
+   construction.
+5. PROBES: r60_hand_parallel_check's add->reveal check updated to the
+   pipeline (covered mid-flight assert, the own-landing flip, the
+   in-place slot, nothing re-solving after the settle); new
+   r61_pile_lists_check covers (a) hand->deck face-carry + the deck
+   VIEW count holding through the flight, (b) two sequential returns
+   flipping per-card, (c) the draw's covered deal + own-landing
+   reveal + the deck count dropping at take-off, (d) the Millennium
+   hand->SZONE one-wave + face-up landing.
+
+## Round 62 - the covered twin for BOTH sides (the other player's
+## draw never presents its front to the viewer)
+
+The owner's twelfth follow-up ("card drawing animation looks like
+faceup the drawn card to the other player before rotated to current
+player..that is wrong!!!"). Delivered in the same change.
+
+1. THE ROOT CAUSE (hand_animator._hand_covered_rotation): the covered
+   rest - the pose every hand arrival LANDS at before its reveal flip -
+   was computed as the camera billboard with the PI flip applied ONLY
+   for the perspective side (`if p == view.perspective`). The far side
+   got the RAW camera basis: the FACE-UP-toward-the-viewer billboard.
+   So when the OTHER player drew (or a card moved into their hand), the
+   deal's rotation slerp swung the card's FRONT toward the viewer
+   mid-flight and landed it FACING the viewer (dot +1.0 on the
+   front-vs-camera ray) - reading exactly as "the drawn card is shown
+   face-up to the other player" - and only the per-frame resting loop's
+   snap turned it into the drawing player's covered orientation ~PI
+   one frame later ("before rotated to current player").
+2. THE FIX: the covered twin is ONE world orientation for BOTH rows -
+   the camera billboard turned PI around the camera's up axis (the
+   backs square to the viewer). It is the perspective row's covered
+   twin AND (verbatim) the far row's own rest basis, so the flip is
+   applied unconditionally now. Every hand arrival - a draw or a move,
+   either side - flies with its front pointing away from the viewer
+   the whole path (the deck-spawn face-down pose and the covered rest
+   differ by a short sweep that never crosses the camera ray), lands
+   with its back square to the viewer, and the resting loop holds the
+   landing pose EXACTLY: no mid-flight turn, no post-landing turn. The
+   far side's hidden arrivals still skip the reveal (hidden
+   information), and the near side's own draw keeps round 61's covered
+   flight + in-place reveal flip byte-identically.
+3. VERIFICATION: scripts/check_round62.py (the offline geometry
+   proof, quaternion-slerped deal paths with the real camera math)
+   shows OLD far-draw max front dot +1.000, landing dot +1.000,
+   needed post-landing turn 3.142 rad vs NEW max front dot -0.802,
+   landing dot -1.000, landing == the row's covered rest (0.000 rad,
+   zero post-landing turn), near-side flight + reveal flip unchanged;
+   new tests/r62_covered_draw_check.tscn asserts against the LIVE duel
+   scene (a) the twin identity (covered(0) == covered(1) == the far
+   row rest, ~PI off the perspective row's face-up rest), (b) the other
+   player's MSG_DRAW never facing the viewer mid-flight, landing
+   covered with no post-landing rotation churn and the render face
+   hidden, (c) the own draw's covered flight -> own-landing reveal
+   flip -> face-up rest (the round-61 pipeline regression guard).
+
+## Round 63 - the FACE-DOWN deal: the drawn card is hidden on its way
+## into the hand, and only its own landing turn presents it
+
+The owner's thirteenth follow-up ("NOOO....U DIDNT FIX IT...STILL SAME
+PROBLEM" - the draw animation still reads as the drawn card being
+face-up to the other player before it is rotated to the current
+player). Round 62 fixed the OTHER side's landing pose, but the owner's
+own draw was still wrong - the bug was never the landing: it was the
+FLIGHT POSE ITSELF.
+
+1. THE REAL ROOT CAUSE: since round 61 every hand arrival - a draw or
+   a move into the hand, either side - flew onto the STANDING covered
+   billboard (the camera-plane pose with the backs square to the
+   viewer). Backs to the viewer, yes - but that pose STANDS the card
+   up mid-flight with its ART PLANE pointing across the table at the
+   other player's seat: with the duel camera pitched ~40 degrees, the
+   art normal tracks up to +0.6 toward the far side for the whole
+   flight (scripts/check_round63.py's OLD profile), and only the
+   landing flip rotates it to the current player. Exactly the owner's
+   read: "faceup the drawn card to the other player before rotated to
+   current player" - the drawn card is presented to the far side of
+   the table before it turns to its owner. A card being dealt should be
+   face-down, like every real card game's deal.
+2. THE FIX - THE FLAT FACE-DOWN DEAL (board_sync.animate_draw /
+   animate_move): the deal's rotation target is now the SPAWN pose
+   itself - the deck's own flat cover pose (face_down_rotation, back
+   up, art straight DOWN at the table, at nobody). The tween's slerp
+   between identical poses is a constant: the card slides out of the
+   deck face-down, arcs to its hand slot face-down, and lands
+   face-down. The only thing that ever turns it is its own landing
+   phase, IN the hand:
+   - the owner's own draw: the round-61 reveal flip, now a FULL
+     turnover from face-down onto the face-up row rest - the art
+     sweeps down -> edge-on -> toward the CURRENT player monotonically
+     (never across the table; check_round63 asserts the path), so the
+     reveal reads like physically flipping a drawn card toward
+     yourself;
+   - the other player's draw: a NEW covered settle (arrival_landed) -
+     the same in-place turn machinery, onto the row's covered rest.
+     The render face stays hidden end to end; the viewer watches the
+     cover slide into the hand and stand up covered, and the settle is
+     a tween (never the per-frame resting loop's one-frame upright
+     snap, which would be the "rotated ... in a blink" glitch). The
+     member rides the settle's own completion promise like the reveal,
+     so the paced timeline and the ONE settle stay ordered.
+   animate_move's hand arrivals (a search adding from the deck, a
+   grave/banished add, a returning field card, a controller change)
+   land at the same flat pose - one privacy rule for every card that
+   enters a hand. A public takeoff (grave/banished/field) starts
+   art-up and the flight slerp turns the card over on the way (art
+   toward the viewer only, never across the table - check_round63's
+   grave-add profile); a hidden takeoff (deck/extra/opponent's hand)
+   is cover-only end to end.
+3. WHAT DID NOT CHANGE: _hand_covered_rotation stays (it is the far
+   row's rest and the covered-twin reference the tests assert); the
+   arrival ledger / phase pipeline (register_hand_arrival ->
+   arrival_landed -> arrival_flight_done), the reveal flip itself, the
+   parallel realtime group solves, the pile-flight ledgers, the
+   blackout rule, and the resting loop's is_animating/pending guards.
+   The hidden settle deliberately does NOT touch cards in the live
+   reveal set (an engine CONFIRM owns their flip) nor cards that left
+   the hand again (their new flight owns them).
+4. VERIFICATION: scripts/check_round63.py (the offline geometry
+   proof, the real quaternion math) shows OLD own-draw art-vs-across-
+   table max +0.597 (the demonstrated bug) vs NEW: the flight holds
+   the flat pose exactly (drift 0.000), the art points at NOBODY in
+   flight (art.camera -0.802, art.across -0.000), the cover is what
+   the viewer sees (+0.802), the reveal flip sweeps the art
+   monotonically toward the viewer (end +1.000, across-table max
+   -0.000), the covered settle keeps the cover toward the viewer the
+   whole way (min +0.802) and lands at the row's covered rest (0.000
+   rad), and a grave add never points the art across the table with
+   no blackout (never both quads away). tests/r62_covered_draw_check
+   was updated to the round-63 pipeline: (a) the twin identity checks
+   unchanged, (b) the other player's MSG_DRAW holds the flat pose
+   through the flight (captured at the flight's completion, behind
+   arrival_landed's settle in the promise queue), lands at that flat
+   pose, settles onto the covered rest, the render face stays hidden
+   through flight + settle, and nothing rotates after the settle,
+   (c) the own draw: flat face-down flight -> own-landing reveal flip
+   -> face-up row rest (regression guard for rounds 61/63). The
+   r61/r60 probes' render-face assertions pass unchanged (their
+   header notes refreshed).
+
+## Round 64 - the IN-TWEEN flip: the turnover rides the deal's own
+## tween and finishes before the hand container's edge
+
+The owner's thirteenth follow-up ("should be flipping of a drawn card
+finished in the tween before it reachs the right side edge of the hand
+cards container"). Round 63 kept the whole deal face-down and flipped
+the card IN PLACE after it landed - the turnover was never part of the
+travel tween: the card crossed into the hand strip and reached its
+slot still covered, then flipped as a separate late beat (0.4 s flight
++ 0.45 s flip).
+
+1. THE FIX (the FOLD): the arrival's turnover is folded into the
+   flight's own rotation slerp. The takeoff stays the deck's flat
+   face-down pose (the card still LEAVES the pile covered, art against
+   the table at nobody - rounds 62/63's privacy rule, kept), but the
+   slerp's target is now the row's resting orientation (the face-up rest
+   for a visible arrival / the covered rest for a hidden one) and its
+   pace is _arrival_flip_span: the rotation is driven by
+   rt = t / span, so the turn is COMPLETE at `span` of the road while
+   the card still has the rest of the road to glide. The span is solved
+   from the EXACT geometry: the deal's bezier bends only the height, so
+   the card's horizontal progress is linear in the tween parameter
+   (x(t) = x0 + (x1 - x0) * t), and the crossing of the hand row's
+   current solved extent (the container's entering edge on the deck's
+   side - the near row grows along +X with its deck at +COL_EDGE, the
+   far row along -X) maps to an exact ratio of the road; the flip
+   finishes 10% of the road BEFORE that crossing, clamped to a
+   readable [0.22, 0.72] band (never a near-instant snap, never a turn
+   that drags past the edge or past the arrival). The render face
+   (note_face) turns on at the TAKEOFF for a visible arrival - the
+   front quad is occluded by the card body + cover at the flat pose, so
+   the switch is invisible and the slerp itself is the reveal: the art
+   reads the moment the card turns past edge-on, mid-flight.
+2. THE PLUMBING: DuelCardView gains flight_turn_folded (true while the
+   running flight carries the turn) and the rot_span parameter
+   (animate_deal_from / animate_arc_to / _start_move_tween, default
+   1.0 = every ordinary flight unchanged). board_sync sets the flag at
+   every hand-arrival flight start (animate_draw's deals and
+   animate_move's arcs); arrival_landed CONSUMES it and plays NO
+   in-place flip (straight to arrival_flight_done - the group's settle
+   timing is unchanged); forget_arrival clears it (a re-aimed
+   departure kills the contract). THE ONE EXCEPTION kept: a card a
+   live engine reveal owns (a MSG_CONFIRM_CARDS in flight) keeps the
+   ordinary covered deal (span 1.0, flat pose end to end) - the
+   confirm's own flow turns it, exactly as before. The moves into the
+   hand (a search adding from the deck, a grave / banished / field
+   add, a controller change) take the same fold: a hidden takeoff
+   stays cover-only; a public takeoff (grave, art-up) simply glides
+   its already-public art toward the viewer - no hide-then-flip, no
+   blackout (one quad always faces the view).
+3. WHAT DID NOT CHANGE: the slerp PATH is the same quaternion arc the
+   old in-place reveal flip took (flat deck pose -> row rest), so the
+   direction proof carries over exactly: the art never points across
+   the table (max art.across -0.000), it turns toward the viewer
+   monotonically, the far side's cover stays square to the viewer
+   through the whole turn (min cover.camera +0.802) with the render
+   face hidden end to end. The parallel realtime group solves, the
+   arrival ledger / phase pipeline, the once-only settles, the
+   pile-flight ledgers, the paced await-completed playback (the wait
+   covers the flight itself - which now IS the reveal), the resting
+   loop's guards - all unchanged. The pacing gets TIGHTER by
+   construction: the draw's second beat (the 0.45 s post-landing
+   flip) is gone.
+4. VERIFICATION: scripts/check_round64.py (the offline geometry +
+   quaternion proof, the real constants: COL_EDGE 2.89, the row
+   solves, the real bezier) demonstrates the OLD profile (the card
+   still face-down at the edge crossing - 2.502 rad from the row
+   rest - and at the landing, flipping only afterwards) and asserts
+   the NEW pipeline: the bezier's horizontal linearity exact (err
+   4.4e-16), span < edge crossing in every real scenario (own newest
+   slot 0.714 < 0.814, middle slot 0.339 < 0.439, fresh row 0.538 <
+   0.638, the other player's draw 0.604 < 0.704, the held-row append
+   0.720 < 1.279), the pose EXACTLY at the row rest at the edge
+   crossing and at the landing (0.0 rad), the direction invariants
+   above, and the engine-owned exception (flat pose drift 0.0).
+   tests/r62_covered_draw_check was rewritten for the round-64
+   pipeline: the other player's draw turns INSIDE the tween hidden
+   (the render face never on, the cover square to the viewer, the turn
+   finished at the container's edge - sampled live at the crossing -
+   and nothing rotates after the flight); the own draw reveals inside
+   the tween (covered takeoff, the face on mid-air, the art never
+   across the table, the turn finished at the edge crossing, the
+   flight ends at the face-up row rest, no post-landing churn, the
+   fold flag consumed). The r60 probe's add->reveal order check now
+   asserts the folded arrival (the face rides the flight, no in-place
+   flip, the arrangement still ONE parallel wave, the settle
+   once-only, the row centered).
 
 ## Next (candidates, not started)
 

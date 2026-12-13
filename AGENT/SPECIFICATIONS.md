@@ -607,7 +607,12 @@ horizontally; wrapping only past the pane width - `_center_now`);
 OPTION / SELECT prompts may set a small related-card chip
 (`set_title_art`); collapse hides ALL thumbnails (art rows + chip);
 MSG_SELECT_PLACE renders through `show_place_bar` / `update_place_count`
-(centered bar: title + msg left, Confirm right).
+(centered bar: title + msg left, Confirm right). ROUND 55: the board-pick bars
+(MODE_PICK_STATUS - zone pick, attack-target status, unselect) center
+on the phase console's projected rect built from the strip's own
+corner MIN/MAX (never an origin-including rect), and follow the
+console through pane resizes and perspective swings; no usable anchor
+falls back to the exact pane center.
 
 **Record keeping.** The win/loss/draw panel saves BOTH the history record
 and the replay under the GIVEN name only (`driver.save_replay_as`);
@@ -615,7 +620,37 @@ empty name = auto-discard (`driver.discard_replay`); no dated auto-save,
 no Discard button. The panel hangs on the viewport pane.
 
 **Hand resort.** MSG_SHUFFLE_HAND goes through `view.resort_hand`
-(staggered low-arc glides); hand DEPARTURES re-slide the row in parallel
-with the flight. Hand ORDER itself stays engine-authoritative (the
-round-1 no-client-sort rule) - only MSG_SHUFFLE_HAND / the ocgapi
-reorder events change it.
+(staggered low-arc glides, THREE phases: gather onto the center stack,
+the stacked beat, the deal-out BY ORDER - the deal-out maps the
+PRESENTED list, never the raw state hand); hand DEPARTURES re-slide the
+row in parallel with the flight. Hand ORDER itself stays
+engine-authoritative (the round-1 no-client-sort rule) - only
+MSG_SHUFFLE_HAND / the ocgapi reorder events change it.
+
+**Round 55 - the ARRIVAL FLIGHT-GROUP LEDGER (the hand state
+machine).** Every arrival into a hand row (a MSG_DRAW deal, a
+MSG_MOVE into the hand) registers its flight into the row's ONE
+tween-animated group (hand_animator's ledger); the ONE flat resort
+pass (`recenter_hand`) is scheduled per GROUP - it fires when the
+group's LAST flight lands, held while the row still has QUEUED
+(pending) arrivals, deadline-guarded at 1.6 s and flushed at the
+timeline drain (`flush_arrival_group`). While a group is active no
+layout path re-solves the row or displaces the resting cards (resizes
+/ camera drift included); in-flight members re-aim at the row's
+CURRENT append edge (`arrival_append_target`) and a laid card with no
+solved slot keeps its position. Per-card states: PENDING / FLYING /
+LANDED / SETTLED / REVEALED.
+
+**Round 55 - the POSE TRANSITIONS.** `DuelCardView.pose_rotation_for`
+is the compute-only pose arm (apply_pose delegates to it and stays the
+snap path). A paced field refresh (POS_CHANGE / SET / summon family)
+glides position AND slerps rotation in ONE tween - a pose turn beyond
+~11 degrees runs as a 0.38 s FLIP; a paced MOVE's flight slerps into
+the destination zone's pose (never a pose snap at spawn).
+
+**Round 55 - the RESOLVE-MOVE gate.** A field card sent to the grave /
+banished pile waits out a PLAYING embedded effect animation first;
+with none on screen an EFFECT-sent move holds RESOLVE_BEAT (0.35 s)
+before the flight (battle destroys / cost sends / Instant playback /
+fast-forward replays are immediate by design; the timeline's
+anim_wait covers the whole gate).

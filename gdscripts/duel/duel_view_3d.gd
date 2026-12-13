@@ -418,6 +418,28 @@ var _timeline_ahead := false
 var _pending_hand_cards: Dictionary = {}
 
 
+## ROUND 57: the hand cards whose LEAVING event (a queued MSG_MOVE out
+## of the hand) has not played yet. The state already dropped them
+## from its hand array; their views still rest at their slots until
+## each one's own flight plays. Every hand-row solve EXCLUDES the whole
+## group UP FRONT, so a run of departures in one batch re-solves the
+## row ONCE (one tween-animated group), never one "resort" wave per
+## card. Fed by the scene through set_departing_hand_cards.
+var _departing_hand_cards: Dictionary = {}
+
+
+## ROUND 61: THE PER-CARD PILE-FLIGHT LEDGER - keyed by the card VIEW,
+## each entry {"con": p, "loc": pile} is one card still IN FLIGHT toward
+## that pile: the state list already gained it (the mirror applies at
+## parse time) but the VIEW list - the pile badge count and the rendered
+## stack - only gains it when the card's OWN tween lands
+## (board_sync.register_pile_flight / _pile_flight_arrived /
+## pile_inflight_to; "when its own tween ... is finished as returned to
+## deck, it is removed from hand cards list and added to deck list ...
+## regardless other cards in same animation of event").
+var _pile_flights: Dictionary = {}
+
+
 ## ROUND 51: retired - the add's phase-2 resort now rides the
 ## flight-completion promise (see board_sync.animate_move).
 
@@ -441,7 +463,7 @@ var _revealed_rots: Dictionary = {}
 
 ## ROUND 48: per-side count of markers APPENDED past the last full row
 ## solve (the draw / add append path). Reset by _refresh_hand_markers;
-## read by _hand_slot_at / _hand_append_slot so the resting cards keep
+## read by _hand_slot_at's edge fallback so a missing marker never crashes
 ## their positions between draws.
 var _appended_markers := [0, 0]
 
@@ -486,112 +508,119 @@ var vfx_mod: View3DVFX
 
 
 func _init(duel_state: DuelState, local: int) -> void:
-				outline_tex = OutlineTex.new(self)
-				field_builder = FieldBuilder.new(self)
-				console_mod = PhaseConsoleMod.new(self)
-				board_sync = BoardSync.new(self)
-				pile_badges = PileBadges.new(self)
-				hand_anim = HandAnim.new(self)
-				hand_layout = HandLayout.new(self)
-				camera_rig = CameraRig.new(self)
-				selection = SelectionMod.new(self)
-				input_focus = InputFocus.new(self)
-				reveal_mod = RevealMod.new(self)
-				badges_mod = BadgesMod.new(self)
-				screen_map = ScreenMap.new(self)
-				vfx_mod = VfxMod.new(self)
-				state = duel_state
-				local_player = local
+								outline_tex = OutlineTex.new(self)
+								field_builder = FieldBuilder.new(self)
+								console_mod = PhaseConsoleMod.new(self)
+								board_sync = BoardSync.new(self)
+								pile_badges = PileBadges.new(self)
+								hand_anim = HandAnim.new(self)
+								hand_layout = HandLayout.new(self)
+								camera_rig = CameraRig.new(self)
+								selection = SelectionMod.new(self)
+								input_focus = InputFocus.new(self)
+								reveal_mod = RevealMod.new(self)
+								badges_mod = BadgesMod.new(self)
+								screen_map = ScreenMap.new(self)
+								vfx_mod = VfxMod.new(self)
+								state = duel_state
+								local_player = local
 
 
 ## ROUND 35 - the format-dependent row depths (see the ROW_* var block
 ## for the full alignment rules). Runs before anything builds; the
 ## values only depend on the layout dictionary.
 func _compute_rows() -> void:
-				var em_zones := int(state.layout.get("extra_monster_zones", 0))
-				var pendulum_dedicated := int(state.layout.get("pendulum_zones", 0)) > 0 \
-												and not bool(state.layout.get("pendulum_shared", false))
-				if em_zones > 0:
-								# Link era: the shared extra monster tiles (0.91 deep at
-								# z = 0) need one zone-gap of clearance from each grid
-								ROW_MZONE = ZONE_SIDE + ZONE_GAP
-				else:
-								# classic mat: the monster front edge one gap past the strip
-								ROW_MZONE = CENTER_HALF + ZONE_GAP + ZONE_SIDE * 0.5
-				ROW_SZONE = ROW_MZONE + ZONE_SIDE * 0.5 + ZONE_GAP + ZONE_SIDE * 0.5
-				# the MAIN DECK's CENTER at the BACK EDGE of the last spell/trap
-				# zone (the user's alignment rule); the column then steps toward
-				# the center with the main zones' edge-to-edge separation
-				ROW_DECK = ROW_SZONE + ZONE_SIDE * 0.5
-				ROW_GRAVE = ROW_DECK - (ZONE_PD + ZONE_GAP)
-				ROW_FRONT = ROW_GRAVE - (ZONE_PD + ZONE_GAP)
-				# the EXTRA DECK's back edge aligns with the main deck's back
-				# edge (same center depth); the field spell mirrors the grave
-				ROW_EXTRA = ROW_DECK
-				ROW_FIELD = ROW_GRAVE
-				if pendulum_dedicated:
-								# the dedicated Pendulum era (pre-MR4) needs a 4th slot
-								# in the right column (banished / grave / pendulum /
-								# deck): the deck pile steps one more full slot back so
-								# nothing overlaps (its pendulum tile takes the slot the
-								# deck vacates - see _build_field)
-								ROW_DECK = ROW_GRAVE + (ZONE_PD + ZONE_GAP) * 2.0
-				# ROUND 44: the row plane steps 0.30 TOWARD the field from the
-				# deck's back edge (the user's round-44 report: "still need to
-				# make hand cards of players closer to field") - the strip reads
-				# nearly attached to the bottom of the field like the reference
-				# screenshot; the near row's shared recline leans the card tops
-				# over that edge and _clip_near_hand_row parks the card BOTTOMS
-				# past the frame's bottom edge.
-				HAND_Z = ROW_DECK + ZONE_PD * 0.5 - 0.30
-				FIELD_HALF_D = HAND_Z + 0.42
+								var em_zones := int(state.layout.get("extra_monster_zones", 0))
+								var pendulum_dedicated := int(state.layout.get("pendulum_zones", 0)) > 0 \
+																								and not bool(state.layout.get("pendulum_shared", false))
+								if em_zones > 0:
+																# Link era: the shared extra monster tiles (0.91 deep at
+																# z = 0) need one zone-gap of clearance from each grid
+																ROW_MZONE = ZONE_SIDE + ZONE_GAP
+								else:
+																# classic mat: the monster front edge one gap past the strip
+																ROW_MZONE = CENTER_HALF + ZONE_GAP + ZONE_SIDE * 0.5
+								ROW_SZONE = ROW_MZONE + ZONE_SIDE * 0.5 + ZONE_GAP + ZONE_SIDE * 0.5
+								# the MAIN DECK's CENTER at the BACK EDGE of the last spell/trap
+								# zone (the user's alignment rule); the column then steps toward
+								# the center with the main zones' edge-to-edge separation
+								ROW_DECK = ROW_SZONE + ZONE_SIDE * 0.5
+								ROW_GRAVE = ROW_DECK - (ZONE_PD + ZONE_GAP)
+								ROW_FRONT = ROW_GRAVE - (ZONE_PD + ZONE_GAP)
+								# the EXTRA DECK's back edge aligns with the main deck's back
+								# edge (same center depth); the field spell mirrors the grave
+								ROW_EXTRA = ROW_DECK
+								ROW_FIELD = ROW_GRAVE
+								if pendulum_dedicated:
+																# the dedicated Pendulum era (pre-MR4) needs a 4th slot
+																# in the right column (banished / grave / pendulum /
+																# deck): the deck pile steps one more full slot back so
+																# nothing overlaps (its pendulum tile takes the slot the
+																# deck vacates - see _build_field)
+																ROW_DECK = ROW_GRAVE + (ZONE_PD + ZONE_GAP) * 2.0
+								# ROUND 44: the row plane steps 0.30 TOWARD the field from the
+								# deck's back edge (the user's round-44 report: "still need to
+								# make hand cards of players closer to field") - the strip reads
+								# nearly attached to the bottom of the field like the reference
+								# screenshot; the near row's shared recline leans the card tops
+								# over that edge and _clip_near_hand_row parks the card BOTTOMS
+								# past the frame's bottom edge.
+								HAND_Z = ROW_DECK + ZONE_PD * 0.5 - 0.30
+								FIELD_HALF_D = HAND_Z + 0.42
 
 
 func _ready() -> void:
-				_compute_rows()
-				_build_world()
-				_build_field()
-				_layout_all(true)
-				# card art that lands later must reach the 3D faces directly
-				# (the scene also listens - two listeners, zero missed updates)
-				if not CardThumbnailLoader.small_thumbnail_loaded.is_connected(_on_thumbnail_arrived):
-								CardThumbnailLoader.small_thumbnail_loaded.connect(_on_thumbnail_arrived)
-				# relayout + camera fit on every viewport resize (realtime splitter):
-				# the camera refits FIRST so the hand row immediately re-solves its
-				# squeeze budget against the NEW live plane distance (the _process
-				# drift check catches any later camera movement as well)
-				var vp := get_viewport()
-				if vp != null:
-								vp.size_changed.connect(func() -> void:
-												_fit_camera()
-												_layout_hands(true)
-								)
-				# ROUND 41: the phase-pill textures follow theme switches
-				if not ThemeManager.theme_changed.is_connected(_on_theme_changed_tex):
-								ThemeManager.theme_changed.connect(_on_theme_changed_tex)
+								_compute_rows()
+								_build_world()
+								_build_field()
+								_layout_all(true)
+								# card art that lands later must reach the 3D faces directly
+								# (the scene also listens - two listeners, zero missed updates)
+								if not CardThumbnailLoader.small_thumbnail_loaded.is_connected(_on_thumbnail_arrived):
+																CardThumbnailLoader.small_thumbnail_loaded.connect(_on_thumbnail_arrived)
+								# relayout + camera fit on every viewport resize (realtime splitter):
+								# the camera refits FIRST so the hand row immediately re-solves its
+								# squeeze budget against the NEW live plane distance (the _process
+								# drift check catches any later camera movement as well)
+								# ROUND 59: INSTANT again - the row's width-follow / compression
+								# is NEVER tweened (the owner: "should not be related by tween
+								# nor animation ever ... original repo of this repo didnt goet
+								# that problem"): resting cards snap to the re-solved slots in
+								# realtime; an in-flight card keeps its own flight (re-aimed by
+								# the held-shape ride) and its group's settle lands it at the
+								# CURRENT width.
+								var vp := get_viewport()
+								if vp != null:
+																vp.size_changed.connect(func() -> void:
+																								_fit_camera()
+																								_layout_hands(true)
+																)
+								# ROUND 41: the phase-pill textures follow theme switches
+								if not ThemeManager.theme_changed.is_connected(_on_theme_changed_tex):
+																ThemeManager.theme_changed.connect(_on_theme_changed_tex)
 
 
 func _on_theme_changed_tex(_theme_name: String) -> void:
-				_phase_tex_cache.clear()
-				for phase_const in phase_button_nodes:
-								var btn := phase_button_nodes[phase_const] as Node3D
-								if btn != null:
-												_apply_phase_visual(btn)
+								_phase_tex_cache.clear()
+								for phase_const in phase_button_nodes:
+																var btn := phase_button_nodes[phase_const] as Node3D
+																if btn != null:
+																								_apply_phase_visual(btn)
 
 
 ## Tracks the pointer in the SubViewport's own coordinates (the
 ## positions the SubViewportContainer forwards) - the reliable source
 ## for the hover-verification ray.
 func _input(event: InputEvent) -> void:
-				if event is InputEventMouse:
-								_last_mouse = (event as InputEventMouse).position
+								if event is InputEventMouse:
+																_last_mouse = (event as InputEventMouse).position
 
 
 ## Per-frame pass - the body lives in the input-focus module now (see
 ## process_frame in view3d/input_focus.gd; the original notes moved
 ## with it).
 func _process(delta: float) -> void:
-				input_focus.process_frame(delta)
+								input_focus.process_frame(delta)
 
 
 # ============================================================
@@ -601,37 +630,37 @@ func _process(delta: float) -> void:
 ## every matching view AND tracks how many codes fell back to the
 ## cover (missing image files) for the one-time art_status hint.
 func _on_thumbnail_arrived(card_code: int, texture: Texture2D) -> void:
-				if texture == null or texture == CardThumbnailLoader.DEFAULT_TEXTURE:
-								_art_missing += 1
-				else:
-								_art_loaded += 1
-				if not _art_reported and _art_missing + _art_loaded >= 8:
-								_art_reported = true
-								if _art_missing > _art_loaded:
-												art_status.emit(_art_missing, _art_loaded)
-				on_small_thumbnail_loaded(card_code, texture)
+								if texture == null or texture == CardThumbnailLoader.DEFAULT_TEXTURE:
+																_art_missing += 1
+								else:
+																_art_loaded += 1
+								if not _art_reported and _art_missing + _art_loaded >= 8:
+																_art_reported = true
+																if _art_missing > _art_loaded:
+																								art_status.emit(_art_missing, _art_loaded)
+								on_small_thumbnail_loaded(card_code, texture)
 
 
 ## Updates a card's face texture once its (downscaled) art finished
 ## loading (the lazy thumbnail pipeline).
 func on_small_thumbnail_loaded(card_code: int, texture: Texture2D) -> void:
-				if texture == null or texture == CardThumbnailLoader.DEFAULT_TEXTURE:
-								return
-				for card in _views:
-								var view := _views[card] as DuelCardView
-								if view.code == card_code:
-												view.face_texture = texture
-												view.refresh_face()
+								if texture == null or texture == CardThumbnailLoader.DEFAULT_TEXTURE:
+																return
+								for card in _views:
+																var view := _views[card] as DuelCardView
+																if view.code == card_code:
+																								view.face_texture = texture
+																								view.refresh_face()
 
 
 ## The currently hovered card view (for the preview panel).
 func get_hovered() -> DuelCardView:
-				return _hovered_view
+								return _hovered_view
 
 
 ## View lookup from a state card.
 func view_of_card(card) -> DuelCardView:
-				return _views.get(card) if _views.has(card) else null
+								return _views.get(card) if _views.has(card) else null
 
 
 # ---- MODULE DELEGATORS (one-line forwarders; the bodies live in
@@ -659,7 +688,9 @@ func sync_from_events(events: Array) -> void: board_sync.sync_from_events(events
 func _state_card_at(con: int, loc: int, seq: int) -> DuelState.Card: return board_sync._state_card_at(con, loc, seq)
 func animate_draw(e: Dictionary) -> void: board_sync.animate_draw(e)
 func animate_move(e: Dictionary) -> void: board_sync.animate_move(e)
-func refresh_card(con: int, loc: int, seq: int) -> void: board_sync.refresh_card(con, loc, seq)
+## ROUND 56: returns the pose transition's duration (seconds) - the
+## event layer sequences the embedded summon animation behind a flip.
+func refresh_card(con: int, loc: int, seq: int) -> float: return board_sync.refresh_card(con, loc, seq)
 func _sync_board(animating: Dictionary) -> void: board_sync._sync_board(animating)
 func _face_visible(card, loc: int) -> bool: return board_sync._face_visible(card, loc)
 func _update_view_flags(card, view: DuelCardView) -> void: board_sync._update_view_flags(card, view)
@@ -673,33 +704,83 @@ func _ensure_face(cview: DuelCardView) -> void: board_sync._ensure_face(cview)
 ## the meantime may have re-pointed at a different card (the
 ## "preview shows the info of other card in hand" bug).
 func state_card_of(cview: DuelCardView):
-				if cview == null:
+								if cview == null:
+																return null
+								for card in _views:
+																if _views[card] == cview:
+																								return card
 								return null
-				for card in _views:
-								if _views[card] == cview:
-												return card
-				return null
 
 func set_pile_highlight(con: int, loc: int, on: bool) -> void: pile_badges.set_pile_highlight(con, loc, on)
 func _animate_pile_glows() -> void: pile_badges._animate_pile_glows()
 func _mark_pile(p: int, loc: int) -> void: pile_badges._mark_pile(p, loc)
 func _update_pile_badges() -> void: pile_badges._update_pile_badges()
 func _update_zone_stat_badges() -> void: pile_badges._update_zone_stat_badges()
+## ROUND 61: the per-card PILE-FLIGHT LEDGER - a card still in the air
+## toward a pile is NOT yet in that pile's view list (the badge count
+## holds until the card's own tween lands); returns true when it took
+## the registration (a pile destination), false for the field zones.
+func register_pile_flight(con: int, loc: int, cview: DuelCardView) -> bool: return board_sync.register_pile_flight(con, loc, cview)
+## ROUND 61: how many cards are still IN FLIGHT toward (con, loc)'s pile.
+func pile_inflight_to(con: int, loc: int) -> int: return board_sync.pile_inflight_to(con, loc)
 
 func resort_hand(p: int, delay := 0.0) -> void: hand_anim.resort_hand(p, delay)
 func recenter_hand(p: int, delay := 0.0) -> void: hand_anim.recenter_hand(p, delay)
+## ROUND 60: the PARALLEL REALTIME GROUP SOLVES - the ONE wave of each
+## hand-layout-changing event, fired at the INSTANT its own flights
+## start (the drawing / the arrangement / the gap-close run as ONE
+## tween-animated group, in realtime). Both are held while queued hand
+## departures still sit un-flown in the row (the conflict rules).
+func parallel_arrival_solve(p: int, exclude: Array) -> void: hand_anim.parallel_arrival_solve(p, exclude)
+func parallel_departure_close(p: int) -> void: hand_anim.parallel_departure_close(p)
+## ROUND 60: the HELD-ROW APPEND SLOT - the flight target for an
+## arrival batch whose row is HELD (queued hand departures still sit
+## un-flown behind the arrival's event); the LAST leaver's parallel
+## close later pulls the whole row in ONE wave.
+func append_batch_slot(p: int, k: int, batch_n: int, resting_n: int) -> Vector3: return hand_anim.append_batch_slot(p, k, batch_n, resting_n)
 func _refresh_stat_row_orders() -> void: hand_anim._refresh_stat_row_orders()
 func play_shuffle_wiggle(p: int) -> void: hand_anim.play_shuffle_wiggle(p)
 func _refresh_hand_markers(p: int, n: int) -> void: hand_anim._refresh_hand_markers(p, n)
+func _refresh_hand_row_budget(p: int) -> void: hand_anim._refresh_hand_row_budget(p)
 func _hand_slot_at(p: int, i: int, n: int) -> Vector3: return hand_anim._hand_slot_at(p, i, n)
-func _hand_append_slot(p: int, hand_idx: int, n_total: int, seed_x := INF) -> Vector3: return hand_anim._hand_append_slot(p, hand_idx, n_total, seed_x)
-func _hand_seed_anchor(p: int, n: int) -> float: return hand_anim._hand_seed_anchor(p, n)
 func _hand_marker_x(p: int, i: int, n: int, row: HBox3D) -> float: return hand_anim._hand_marker_x(p, i, n, row)
 func _hand_stack_step(p: int) -> Vector3: return hand_anim._hand_stack_step(p)
+## ROUND 54: the PRESENTED hand cards (their DRAW / MOVE event played) -
+## pending arrivals are excluded; the presented INDEX of one card (-1
+## while it is still pending).
+func presented_hand_cards(p: int) -> Array: return hand_anim.presented_hand_cards(p)
+func presented_hand_index(p: int, card) -> int: return hand_anim.presented_hand_index(p, card)
+## ROUND 56: the ARRIVAL FLIGHT-GROUP LEDGER - the row's arrivals are
+## ONE tween-animated group; the group's completion runs the ONE SETTLE
+## (the single resort wave; and is flushed at the timeline drain). The
+## board paths register / forget members. ROUND 59: the DEPARTURE group
+## is the symmetric ledger for hand exits; `settle_hand_row` is the ONE
+## wave's gate (queued events / active groups hold it).
+func register_hand_arrival(p: int, cview: DuelCardView) -> void: hand_anim.register_hand_arrival(p, cview)
+func register_hand_departure(p: int, cview: DuelCardView) -> void: hand_anim.register_hand_departure(p, cview)
+func forget_arrival(p: int, cview: DuelCardView) -> void: hand_anim.forget_arrival(p, cview)
+func flush_arrival_group(p: int) -> void: hand_anim.flush_arrival_group(p)
+func settle_hand_row(p: int) -> void: hand_anim._settle_hand_row(p)
+func is_arrival_in_flight(p: int, cview: DuelCardView) -> bool: return hand_anim.is_arrival_in_flight(p, cview)
+func arrival_group_size(p: int) -> int: return hand_anim.arrival_group_size(p)
+
+## ROUND 59: is ANY tracked card flight (a move tween on a card view)
+## still in the air? The paced event playback awaits this going FALSE
+## before an event counts as finished: one event's animations - every
+## tween of its tween-animated GROUP, the settle wave included - fully
+## complete before the next event starts (an ordered series of events,
+## never parallel; no tween cancellations between events).
+func any_card_flight_alive() -> bool:
+				for k in _views:
+								var v := _views[k] as DuelCardView
+								if v != null and is_instance_valid(v) and v.is_animating():
+												return true
+				return false
 
 func _layout_hands(instant := true) -> void: hand_layout._layout_hands(instant)
 func _plane_depth(p: int) -> float: return hand_layout._plane_depth(p)
 func set_pending_hand_cards(pending: Dictionary) -> void: hand_layout.set_pending_hand_cards(pending)
+func set_departing_hand_cards(departing: Dictionary) -> void: hand_layout.set_departing_hand_cards(departing)
 func set_timeline_ahead(ahead: bool) -> void: hand_layout.set_timeline_ahead(ahead)
 func _layout_all(instant := true) -> void: hand_layout._layout_all(instant)
 
@@ -725,7 +806,7 @@ func trigger_focused() -> void: input_focus.trigger_focused()
 func _hand_row_rotation(p: int, row: HBox3D) -> Vector3: return reveal_mod._hand_row_rotation(p, row)
 func _hand_card_rotation(p: int, card, row: HBox3D) -> Vector3: return reveal_mod._hand_card_rotation(p, card, row)
 func reveal_hand_cards(p: int, refs: Array, tagged: Array = []) -> float:
-				return reveal_mod.reveal_hand_cards(p, refs, tagged)
+								return reveal_mod.reveal_hand_cards(p, refs, tagged)
 func unreveal_hand_cards(p: int) -> float: return reveal_mod.unreveal_hand_cards(p)
 func _hand_rest_rotation(p: int) -> Vector3: return reveal_mod._hand_rest_rotation(p)
 
@@ -739,6 +820,9 @@ func _screen_pos(view: DuelCardView) -> Vector2: return screen_map._screen_pos(v
 func world_to_pane(view: DuelCardView, pane_size: Vector2) -> Vector2: return screen_map.world_to_pane(view, pane_size)
 func card_top_pane(view: DuelCardView, pane_size: Vector2) -> Vector2: return screen_map.card_top_pane(view, pane_size)
 func pile_pane_point(con: int, loc: int, pane_size: Vector2) -> Vector2: return screen_map.pile_pane_point(con, loc, pane_size)
+## ROUND 54: the 3D phase console's projected on-pane rect (the thin
+## board-pick bars overlay it and follow it on view-dimension changes).
+func phase_console_pane_rect(pane_size: Vector2) -> Rect2: return screen_map.phase_console_pane_rect(pane_size)
 
 func play_vfx(event: StringName, card: DuelCardView) -> void: vfx_mod.play_vfx(event, card)
 func show_reveal(code: int, kind: StringName) -> void: vfx_mod.show_reveal(code, kind)

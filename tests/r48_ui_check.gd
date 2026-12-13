@@ -1,11 +1,13 @@
 # ROUND 48 verification probe - every fix of the owner's fourth
 # follow-up list, checked against the LIVE duel scene:
-#   1. HAND DRAW: a regular draw does NOT move the resting cards and
-#      lands the new card at the player-relative RIGHT end (no resort,
-#      no pre-reserved slots)
-#   2. HAND ADD (two-phase): a move into the hand flies to the appended
-#      right slot first (old cards frozen mid-flight), then the row
-#      resorts (every card glides to its re-centered slot)
+#   1. HAND DRAW (ROUND 54 order): the FLIGHT is alone first - the
+#      resting cards stay STILL while the new card flies, the flight
+#      lands at the row's right-edge APPEND slot (no append limbo, no
+#      pre-reserved hole), and ONE flat resort pass runs right after
+#      it completes (the row ends centered, every card at its solved
+#      slot)
+#   2. HAND ADD (ROUND 54): the same flight-first order for a move
+#      into the hand
 #   3. ATK/DEF order: ATK stays LEFT of DEF on screen from the near
 #      view, the far view AND back (the r47 un-flip bug)
 #   4. CHAINS list: the popup grows to its entries (the scroll min
@@ -57,8 +59,18 @@ func _ready() -> void:
                 get_tree().quit(1)
                 return
         # let the opening deal + first prompt settle
-        for _i in 90:
+        # ROUND 54: drain the paced timeline first (a live event racing the
+        # hand checks made the settle reads flaky - the probe shrank the
+        # hand WHILE the opening deal was still dealing into it)
+        var drained := 0.0
+        while drained < 30.0:
+                if scene._event_queue.is_empty() and not scene._timeline_active:
+                                drained += 1.0
+                else:
+                                drained = 0.0
                 await get_tree().process_frame
+                if drained >= 90.0:
+                                break
         await _check_draw_no_resort()
         await _check_add_two_phase()
         await _check_stat_order()
@@ -96,14 +108,13 @@ func _hand_views(p: int) -> Array:
         return out
 
 
-## 1. the draw: resting cards frozen, the new card at the right end
+## 1. the draw (ROUND 54): the flight alone first + one flat resort
 func _check_draw_no_resort() -> void:
         var state = scene.driver.state
         var hand0: Array = state.zones[0][C.LOCATION_HAND]
         var deck0: Array = state.zones[0][C.LOCATION_DECK]
         # shrink the hand to TWO resting cards (the rest go back on the
-        # deck) so the probe's draw can NEVER hit the row's compression
-        # path - the no-resort semantics are what this check measures
+        # deck) so the probe's draw stays small and readable
         while hand0.size() > 2:
                         var moved_card = hand0.pop_back()
                         moved_card.loc = C.LOCATION_DECK
@@ -113,19 +124,25 @@ func _check_draw_no_resort() -> void:
                         if mv != null:
                                         mv.queue_free()
                                         view._views.erase(moved_card)
-        view.resort_hand(0)
-        # wait until the resort's ease-out tail FULLY settles (the final
-        # percents of the tween read as "movement" otherwise)
-        for _i in 160:
-                        await get_tree().process_frame
+        # ROUND 54: a plain re-solve is the FLAT recenter pass (the old
+        # resort_hand call left its 3-phase deal mid-flight and the probe
+        # sampled the still-gathering cards as "displacement")
+        view.recenter_hand(0)
+        # wait (wall-clock, ALL cards - frame counts broke at the headless
+        # runner's real frame rate and the first-card-only loop missed
+        # late gliders) until every resting card settles
+        var settled_wait := 0.0
+        while settled_wait < 4.0:
                         var any_anim := false
                         for card in hand0:
                                         var av: DuelCardView = view._views.get(card, null)
                                         if av != null and av.is_animating():
                                                         any_anim = true
+                        if not any_anim:
                                         break
-                        if not any_anim and _i > 30:
-                                        break
+                        await get_tree().process_frame
+                        settled_wait += get_process_delta_time()
+        await get_tree().create_timer(0.1).timeout
         var n_before := hand0.size()
         if n_before < 2:
                 _eq("draw: hand has resting cards to watch", true, false)
@@ -154,36 +171,43 @@ func _check_draw_no_resort() -> void:
                         "_cards": [card]}
         view._pending_hand_cards.erase(card)
         view.animate_draw(ev)
-        # mid-flight (0.2s in): the OLD cards must not have moved
-        for _i in 13:
-                await get_tree().process_frame
-        var frozen := true
+        # mid-flight (0.2s in): the OLD cards are ALREADY GLIDING to their
+        # mid-flight (ROUND 54): the resting cards are STILL - the flight
+        # is alone; the resort follows only after it completes
+        await get_tree().create_timer(0.2).timeout
+        var gliding := 0
         for old_card in before:
                 var v: DuelCardView = view._views.get(old_card, null)
-                if v == null or (before[old_card] as Vector3).distance_to(v.position) > 0.01:
-                                frozen = false
-                                print("[r48]   moved: before=", before[old_card], " now=", v.position,
-                                                " animating=", v.is_animating() if v != null else "-",
-                                                " seq=", old_card.seq)
-        _eq("draw: resting cards frozen during the deal", frozen, true)
-        # wait out the flight + hold, then check the new card sits at the
-        # RIGHT end (x greater than every old card) and the old cards
-        # STILL have not moved
-        for _i in 40:
-                await get_tree().process_frame
+                if v != null and v.is_animating():
+                                gliding += 1
+        _eq("draw: the resting cards stay STILL during the deal flight",
+                        gliding, 0)
+        # the flight aims at the card's SOLVED slot (the right end of the
+        # re-solved row) - no limbo slot past the edge
+        var nv: DuelCardView = view._views.get(card, null)
+        var solved := view._hand_slot_at(0, card.seq, hand0.size())
+        _eq("draw: the flight aims at the solved right-end slot",
+                        nv != null and nv.tween_target().distance_to(solved) < 0.02, true)
+        # wait out the flight + the resort pass, then check the row is
+        # centered and every card rests at its solved slot
+        await get_tree().create_timer(1.15).timeout
+        var settled := true
+        for i in hand0.size():
+                var c2 = hand0[i]
+                var v2: DuelCardView = view._views.get(c2, null)
+                if v2 == null or v2.is_animating():
+                                settled = false
+                                continue
+                if v2.position.distance_to(view._hand_slot_at(0, i, hand0.size())) > 0.02:
+                                settled = false
+        _eq("draw: every card rests at its solved slot (ONE resort, done)", settled, true)
         var max_old_x := -INF
         for old_card in before:
-                var v: DuelCardView = view._views.get(old_card, null)
-                if v != null:
-                                max_old_x = maxf(max_old_x, v.position.x)
-        var nv: DuelCardView = view._views.get(card, null)
-        _eq("draw: new card at the right end", nv != null and nv.position.x > max_old_x, true)
-        var frozen_after := true
-        for old_card in before:
-                var v2: DuelCardView = view._views.get(old_card, null)
-                if v2 == null or (before[old_card] as Vector3).distance_to(v2.position) > 0.02:
-                                frozen_after = false
-        _eq("draw: no resort after a regular draw", frozen_after, true)
+                var v3: DuelCardView = view._views.get(old_card, null)
+                if v3 != null:
+                                max_old_x = maxf(max_old_x, v3.position.x)
+        var nv2: DuelCardView = view._views.get(card, null)
+        _eq("draw: new card at the right end", nv2 != null and nv2.position.x > max_old_x, true)
         # cleanup: put the card back on the deck (the probe's synthetic
         # state must not poison the later checks)
         hand0.erase(card)
@@ -196,7 +220,7 @@ func _check_draw_no_resort() -> void:
                 view._views.erase(card)
 
 
-## 2. the add: phase 1 lands appended right, phase 2 resorts the row
+## 2. the add (ROUND 54): the flight alone first + one flat resort
 func _check_add_two_phase() -> void:
         var state = scene.driver.state
         var hand0: Array = state.zones[0][C.LOCATION_HAND]
@@ -223,25 +247,27 @@ func _check_add_two_phase() -> void:
                         "reason": 0, "_card": card}
         view._pending_hand_cards.erase(card)
         view.animate_move(ev)
-        # mid-flight: the old cards frozen, the flight targets the appended
-        # right slot (past the current right edge)
-        for _i in 13:
-                await get_tree().process_frame
-        var frozen := true
+        # mid-flight (ROUND 54): the OTHER cards are STILL
+        await get_tree().create_timer(0.2).timeout
+        var gliding := 0
         for old_card in before:
                 var v: DuelCardView = view._views.get(old_card, null)
-                if v == null or (before[old_card] as Vector3).distance_to(v.position) > 0.01:
-                                frozen = false
-        _eq("add: old cards frozen while the card flies (phase 1)", frozen, true)
-        # let the resort land (flight 0.42 + delay + stagger + 0.3)
-        for _i in 80:
-                await get_tree().process_frame
-        var moved := false
-        for old_card in before:
-                var v: DuelCardView = view._views.get(old_card, null)
-                if v != null and (before[old_card] as Vector3).distance_to(v.position) > 0.02:
-                                moved = true
-        _eq("add: the resort glide ran (phase 2)", moved, true)
+                if v != null and v.is_animating():
+                                gliding += 1
+        _eq("add: the other cards stay STILL during the arrival flight",
+                        gliding, 0)
+        # let the flight + the resort pass land
+        await get_tree().create_timer(1.15).timeout
+        var settled := true
+        for i in hand0.size():
+                var c2 = hand0[i]
+                var v2: DuelCardView = view._views.get(c2, null)
+                if v2 == null or v2.is_animating():
+                                settled = false
+                                continue
+                if v2.position.distance_to(view._hand_slot_at(0, i, hand0.size())) > 0.02:
+                                settled = false
+        _eq("add: every card rests at its solved slot (ONE resort, done)", settled, true)
         # cleanup
         hand0.erase(card)
         deck.append(card)

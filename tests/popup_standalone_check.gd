@@ -17,7 +17,10 @@ func _ready() -> void:
         pane = Control.new()
         pane.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
         add_child(pane)
-        popup = DuelPopup.new()
+        # ROUND 53: the popup's canonical chrome lives in its TSCN - the
+        # check instantiates the scene so it tests the REAL chrome
+        var popup_scene: PackedScene = load("res://scenes/reusable_components/DuelPopup.tscn")
+        popup = popup_scene.instantiate() as DuelPopup
         pane.add_child(popup)
         await get_tree().process_frame
         await _chains_mode()

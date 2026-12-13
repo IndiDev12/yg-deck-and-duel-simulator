@@ -365,3 +365,97 @@ appear-then-teleport draw glitch).
 `DuelCardView.board_rotation` applies POS_DEFENSE as a yaw offset of
 MINUS 90 degrees (clockwise from each side's own view of the table).
 Never flip the sign back.
+
+## R31. Hand arrivals are ONE tween-animated GROUP (round 55/61,
+   owner-mandated)
+
+The owner's golden rule: "ORDER IN ANIMATION IS MATTER, TWEEN
+ANIMATIONS NEED MORE FOCUS AND UNDERSTANDING, ORDER NOT BY ANIMATION
+OF SINGLE CARD BUT BY A TWEEN ANIMATED GROUP. FLEXIBILITY AND
+REALISTIC MOVEMNTS OF CARDS MATTER TOO".
+1. Every arrival into a hand row (MSG_DRAW deals, MSG_MOVE into the
+   hand) is REGISTERED in the row's arrival flight-group ledger
+   (hand_animator) when its flight starts.
+2. The ONE flat resort pass (recenter_hand) is scheduled per GROUP
+   and runs ONLY after the group's last member's REVEAL is confirmed
+   (round 61: the arrival phases are ADD -> LAND -> REVEAL -> SETTLE,
+   each riding the card's own flight-completion promise - the covered
+   flight lands first, the in-place reveal flip plays at the landing,
+   the settle applies the solved layout afterwards; a hidden arrival
+   - the far side's hand - lands covered and settles directly). Held
+   while the row still has QUEUED arrivals (cards whose presentation
+   event has not played yet; deadline-guarded at 1.6 s). A draw + an
+   add in one batch, or two adds back to back, produce exactly ONE
+   visible resort - NEVER one recenter per arrival.
+3. While a group is active NO layout path re-solves the row or
+   displaces the resting cards (pane resizes and camera-drift
+   included): the flights re-aim at the row's CURRENT append edge
+   (`arrival_append_target`) and the group's pass re-solves everyone
+   after the last landing. The pass never re-aims a group member
+   mid-air either.
+4. Per-card hand states: PENDING (no view, no marker, nothing touches
+   it) / FLYING (in the ledger) / LANDED (at its append slot, awaiting
+   the pass) / SETTLED (at its solved slot - the pass is idempotent)
+   / REVEALED. Hand states: STEADY / DEALING / RESORTING.
+5. The left-to-right row order IS the engine state order (the near
+   player's index 0 is the leftmost); every pass and shuffle deal-out
+   maps by the PRESENTED index, never the raw state index.
+
+## R32. Board-pick bars overlay the TRUE projected console strip (round 55)
+
+The thin bars (MODE_PICK_STATUS: zone picking, attack-target status,
+unselect) center on the phase console's projected rect as built from
+the strip's own corner MIN/MAX - never on a rect that includes the
+pane ORIGIN (`Rect2().expand(point)` pins the top-left at (0,0) -
+the "always at top left" regression). No usable anchor -> the exact
+pane center.
+
+## R33. Pose changes TRANSITION, they never snap (round 55)
+
+1. A paced field-card refresh (POS_CHANGE / SET / flip-summon /
+   summon) computes the destination pose (pose_rotation_for) and
+   ANIMATES the rotation through the tween (quaternion slerp with the
+   position glide in ONE tween): a turn beyond ~11 degrees reads as a
+   FLIP (0.38 s), anything else keeps the 0.22 s slide. apply_pose()
+   stays the SNAP path for spawns and drain-time syncs only.
+2. A paced MOVE never snaps the destination pose onto the mesh at
+   spawn: the flight slerps into the destination zone's own pose (a
+   SET spell flying from the hand turns cover-up mid-air).
+
+## R34. Resolve moves leave AFTER the resolve - never immediately (round 53/55)
+
+A field card (MZONE/SZONE) sent to the grave / banished pile waits:
+(1) a playing embedded effect animation out first (the activation
+echo), then (2) when no animation is on screen (off / already ended),
+an EFFECT-sent move (REASON_EFFECT) holds the RESOLVE BEAT
+(RESOLVE_BEAT = 0.35 s) before the flight. Battle destroys
+(REASON_BATTLE) and cost sends keep their own pacing; Instant playback
+and fast-forward replays skip the whole gate by design.
+
+## R35. The render FACE carries through a flight (round 61, owner-mandated)
+
+Turning a face ON at take-off is safe (the art shows while the card
+turns); turning a face OFF is DEFERRED to the flight's own completion
+(defer_flight_done -> note_face(false)) - NEVER a take-off face-off:
+hiding the front quad while the card still stands at its face-up pose
+back-face-culls BOTH quads and the card "blackout and disappear"s
+(the hand->deck return class). Hand arrivals land COVERED
+(_hand_covered_rotation) and flip face-up IN PLACE at their own
+landing (R31's reveal phase) - never a face popped on at the add.
+
+## R36. Pile VIEW lists flip at the card's OWN tween completion
+(round 61, owner-mandated)
+
+"DUEL CARD LISTS LIKE DECK, HAND, GRAVE, BANISH, EXTRA DECK AND
+FIELDS MUST BE REALTIME, SEQUENCED, SYSTEMATIZED WITH EVENTS AND
+ANIMATION TWEENS, IN A REALISTIC MANNER OF INDIVIDUAL CARDS": a pile's
+VIEW membership - the badge count, the stack height, the pile-top
+interactivity - gains a card when the card's OWN tween lands (the
+per-card pile-flight ledger, board_sync.register_pile_flight), never
+at its event's take-off and never as a batch flip; `_update_pile_badges`
+/ `_mark_pile` read the state size minus the in-flight ledger. Source
+piles lose the card at take-off (the state dropped it, the card
+visibly lifts off). Hand-TARGET reads are PURE (`_hand_slot_at` /
+`_hand_marker_x` clamp and never mutate the row): the retired
+_append_hand_marker phantom-append is what looped the resort 2/3/4x
+- never reintroduce a mutating target read.
