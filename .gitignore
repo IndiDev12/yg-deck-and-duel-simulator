@@ -1,0 +1,4 @@
+# Godot 4.6 editor artifacts - the delivered source ships without them
+.godot/
+*.import
+*.uid

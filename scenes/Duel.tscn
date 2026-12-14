@@ -5,7 +5,11 @@
 [ext_resource type="Script" path="res://gdscripts/custom_split_container.gd" id="3_splitter"]
 [ext_resource type="Script" path="res://gdscripts/duel/duel_scene.gd" id="4_script"]
 
+<<<<<<< Updated upstream
 [node name="Duel" type="Control"]
+=======
+[node name="Duel" type="Control" unique_id=1072150669]
+>>>>>>> Stashed changes
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -15,7 +19,11 @@ grow_vertical = 2
 theme = ExtResource("1_theme")
 script = ExtResource("4_script")
 
+<<<<<<< Updated upstream
 [node name="Splitter" type="Container" parent="."]
+=======
+[node name="Splitter" type="Container" parent="." unique_id=2086603660]
+>>>>>>> Stashed changes
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -24,20 +32,32 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("3_splitter")
 
+<<<<<<< Updated upstream
 [node name="CardPreview" parent="Splitter" instance=ExtResource("2_preview")]
 self_modulate = Color(1, 1, 1, 0)
+=======
+[node name="CardPreview" parent="Splitter" unique_id=1019188284 instance=ExtResource("2_preview")]
+>>>>>>> Stashed changes
 custom_minimum_size = Vector2(240, 0)
 layout_mode = 2
 size_flags_stretch_ratio = 1.0
 
+<<<<<<< Updated upstream
 [node name="ViewportPane" type="Control" parent="Splitter"]
+=======
+[node name="ViewportPane" type="Control" parent="Splitter" unique_id=1651978272]
+>>>>>>> Stashed changes
 custom_minimum_size = Vector2(420, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 size_flags_stretch_ratio = 3.0
 
+<<<<<<< Updated upstream
 [node name="ViewportContainer" type="SubViewportContainer" parent="Splitter/ViewportPane"]
+=======
+[node name="ViewportContainer" type="SubViewportContainer" parent="Splitter/ViewportPane" unique_id=1845574101]
+>>>>>>> Stashed changes
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -46,7 +66,11 @@ grow_horizontal = 2
 grow_vertical = 2
 stretch = true
 
+<<<<<<< Updated upstream
 [node name="DuelViewport" type="SubViewport" parent="Splitter/ViewportPane/ViewportContainer"]
+=======
+[node name="DuelViewport" type="SubViewport" parent="Splitter/ViewportPane/ViewportContainer" unique_id=724059882]
+>>>>>>> Stashed changes
 own_world_3d = true
 size = Vector2i(1152, 648)
 handle_input_locally = true
